@@ -1,231 +1,249 @@
-#import <Cocoa/Cocoa.h>
-#import <Foundation/Foundation.h>
-#import <CommonCrypto/CommonDigest.h>
-#import <PrivateMediaRemote/PrivateMediaRemote.h>
 #import "nowplaying.h"
+#import <Cocoa/Cocoa.h>
+#import <CommonCrypto/CommonDigest.h>
+#import <Foundation/Foundation.h>
+#import <PrivateMediaRemote/PrivateMediaRemote.h>
 
-
-@interface NSData (NSData_MD5)
-- (NSString *)md5;
+@interface NSData (NSData_SHA256)
+- (NSString *)sha256;
 @end
 
-@implementation NSData (NSData_MD5)
-- (NSString *)md5 {
-    // Create byte array of unsigned chars
-    unsigned char md5Buffer[CC_MD5_DIGEST_LENGTH];
+@implementation NSData (NSData_SHA256)
+- (NSString *)sha256 {
+  // Create byte array of unsigned chars
+  unsigned char sha256Buffer[CC_SHA256_DIGEST_LENGTH];
 
-    // Create 16 byte MD5 hash value, store in buffer
-    CC_MD5(self.bytes, (unsigned int)self.length, md5Buffer);
+  // Create 16 byte SHA256 hash value, store in buffer
+  CC_SHA256(self.bytes, (unsigned int)self.length, sha256Buffer);
 
-    // Convert unsigned char buffer to NSString of hex values
-    NSMutableString *output = [NSMutableString stringWithCapacity:CC_MD5_DIGEST_LENGTH * 2];
-    for(int i = 0; i < CC_MD5_DIGEST_LENGTH; i++)
-        [output appendFormat:@"%02x",md5Buffer[i]];
+  // Convert unsigned char buffer to NSString of hex values
+  NSMutableString *output =
+      [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+  for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
+    [output appendFormat:@"%02x", sha256Buffer[i]];
 
-    return output;
+  return output;
 }
 @end
 
-//@interface Metadata : NSObject
-//
-//{
-//    @public
-//    bool isPlaying;
-//    NSString *title;
-//    NSString *artist;
-//    NSString *album;
-//    NSImage *albumArtwork;
-//    NSString *albumArtworkChecksum;
-//    NSDate *timestamp;
-//    double duration;
-//    double elapsedTime;
-//}
-//
-//-(void)  initWithPlaying:(bool)aIsPlaying
-//               withTitle:(const char*)aTitle
-//              withArtist:(const char*)aArtist
-//               withAlbum:(const char*)aAlbum
-//        withAlbumArtwork:(const void*)aAlbumArtwork
-//  withAlbumArtworkLength:(int)aAlbumArtworkLength
-//withAlbumArtworkChecksum:(const char*)aAlbumArtworkChecksum
-//           withTimestamp:(long int)aTimestamp
-//            withDuration:(double)aDuration
-//         withElapsedTime:(double)aElapsedTime;
-//
-//@end
-//
-//@implementation Metadata
-//
-//
-//-(void)  initWithPlaying:(bool)aIsPlaying
-//               withTitle:(const char*)aTitle
-//              withArtist:(const char*)aArtist
-//               withAlbum:(const char*)aAlbum
-//        withAlbumArtwork:(const void*)aAlbumArtwork
-//  withAlbumArtworkLength:(int)aAlbumArtworkLength
-//withAlbumArtworkChecksum:(const char*)aAlbumArtworkChecksum
-//           withTimestamp:(long int)aTimestamp
-//            withDuration:(double)aDuration
-//         withElapsedTime:(double)aElapsedTime {
-//    isPlaying = aIsPlaying;
-//    title = [NSString stringWithCString:aTitle encoding:NSUTF8StringEncoding];
-//    album = [NSString stringWithCString:aAlbum encoding:NSUTF8StringEncoding];
-//    NSData *artworkData = [[NSData alloc] initWithBytes:aAlbumArtwork length:aAlbumArtworkLength];
-//    albumArtwork = [[NSImage alloc] initWithData:artworkData];
-//    albumArtworkChecksum = [NSString stringWithCString:aAlbumArtworkChecksum encoding:NSUTF8StringEncoding];
-//    timestamp = [[NSDate alloc] initWithTimeIntervalSince1970:aTimestamp];
-//}
-//
-//@end
-
-@interface AppDelegate: NSObject <NSApplicationDelegate>
--(void)getMetadata:(struct Metadata *)metadata;
--(void)togglePlayPause;
--(void)play;
--(void)pause;
--(void)next;
--(void)previous;
--(void)setElapsedTime:(double)elapsedTime;
+@interface AppDelegate : NSObject <NSApplicationDelegate> {
+@public
+  bool isPlaying;
+  const char *title;
+  const char *artist;
+  const char *album;
+  const void *albumArtwork;
+  size_t albumArtworkLength;
+  const char *albumArtworkChecksum;
+  double timestamp;
+  double duration;
+  double elapsedTime;
+}
 @end
 
 @implementation AppDelegate
 
--(void)getMetadata:(struct Metadata *)metadata {
-    dispatch_queue_t queue = dispatch_get_main_queue();
-    MRMediaRemoteGetNowPlayingApplicationIsPlaying(queue, ^(BOOL isPlaying) {
-        if (metadata) {
-            metadata->isPlaying = isPlaying;
-        }
-    });
-    MRMediaRemoteGetNowPlayingInfo(queue, ^(NSDictionary *info) {
-        if (info != nil) {
-            NSString *artist = [info objectForKey:kMRMediaRemoteNowPlayingInfoArtist];
-            NSString *title = [info objectForKey:kMRMediaRemoteNowPlayingInfoTitle];
-            NSString *album = [info objectForKey:kMRMediaRemoteNowPlayingInfoAlbum];
+- (instancetype)init {
+  self = [super init];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(appDidChange:)
+                                               name:kMRMediaRemoteNowPlayingApplicationDidChangeNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(infoDidChange:)
+                                               name:kMRMediaRemoteNowPlayingInfoDidChangeNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(isPlayingDidChange:)
+                                               name:kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification
+                                             object:nil];
+    dispatch_queue_t queue = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0);
+    MRMediaRemoteRegisterForNowPlayingNotifications(queue);
 
-            _MRNowPlayingClientProtobuf *client = [[_MRNowPlayingClientProtobuf alloc] initWithData:[info objectForKey:kMRMediaRemoteNowPlayingInfoClientPropertiesData]];
-            NSData *mediaRemoteArtwork = [info objectForKey:kMRMediaRemoteNowPlayingInfoArtworkData];
-            NSString *albumArtworkChecksum = mediaRemoteArtwork == nil ? nil : [mediaRemoteArtwork md5];
-
-            NSDate *timestamp = [info objectForKey:kMRMediaRemoteNowPlayingInfoTimestamp];
-            NSNumber *duration = [info objectForKey:kMRMediaRemoteNowPlayingInfoDuration];
-            if (metadata) {
-                metadata->artist = [artist cStringUsingEncoding:NSUTF8StringEncoding];
-                metadata->title = [title cStringUsingEncoding:NSUTF8StringEncoding];
-                metadata->album = [album cStringUsingEncoding:NSUTF8StringEncoding];
-                if (mediaRemoteArtwork) {
-                    metadata->albumArtwork = [mediaRemoteArtwork bytes];
-                    metadata->albumArtworkLength = [mediaRemoteArtwork length];
-                    metadata->albumArtworkChecksum = [albumArtworkChecksum cStringUsingEncoding:NSUTF8StringEncoding];
-                }
-                metadata->timestamp = [timestamp timeIntervalSince1970];
-                metadata->duration = duration == nil ? 0 : duration.doubleValue;
-                metadata->elapsedTime = [[info objectForKey:kMRMediaRemoteNowPlayingInfoElapsedTime] doubleValue];
-            }
-        }
-    });
+  return self;
 }
 
-- (void)setElapsedTime:(double)elapsedTime {
-    MRMediaRemoteSetElapsedTime(elapsedTime);
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    MRMediaRemoteUnregisterForNowPlayingNotifications();
 }
 
-- (void) togglePlayPause {
-    MRMediaRemoteSendCommand(MRMediaRemoteCommandTogglePlayPause, nil);
+- (void)appDidChange:(NSNotification *)notification {
+    NSString *name = [notification.userInfo objectForKey:kMRMediaRemoteNowPlayingApplicationDisplayNameUserInfoKey] ;
+    NSLog(@"%@", name);
+    onPlayerChange();
 }
 
-- (void) play {
-    MRMediaRemoteSendCommand(MRMediaRemoteCommandPlay, nil);
+- (void)infoDidChange:(NSNotification *)notification {
+    NSLog(@"%@", notification);
+    onInfoChange();
 }
 
-- (void) pause {
-    MRMediaRemoteSendCommand(MRMediaRemoteCommandPause, nil);
+- (void)isPlayingDidChange:(NSNotification *)notification {
+    NSLog(@"%@", notification);
+    onStatusChange();
 }
 
-- (void) next {
-    MRMediaRemoteSendCommand(MRMediaRemoteCommandNextTrack, nil);
+- (bool)isPlaying {
+  dispatch_queue_t q =
+      dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0);
+  dispatch_group_t g = dispatch_group_create();
+  dispatch_group_enter(g);
+  MRMediaRemoteGetNowPlayingApplicationIsPlaying(q, ^(BOOL playing) {
+    self->isPlaying = playing;
+    dispatch_group_leave(g);
+  });
+  dispatch_group_wait(g, DISPATCH_TIME_FOREVER);
+    return self->isPlaying;
 }
 
-- (void) previous {
-    MRMediaRemoteSendCommand(MRMediaRemoteCommandPreviousTrack, nil);
+- (void)getMetadata {
+  dispatch_queue_t q =
+      dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0);
+  dispatch_group_t g = dispatch_group_create();
+  dispatch_group_enter(g);
+  MRMediaRemoteGetNowPlayingInfo(q, ^(NSDictionary *info) {
+    if (info != nil) {
+      NSString *martist =
+          [info objectForKey:kMRMediaRemoteNowPlayingInfoArtist];
+      NSString *mtitle = [info objectForKey:kMRMediaRemoteNowPlayingInfoTitle];
+      NSString *malbum = [info objectForKey:kMRMediaRemoteNowPlayingInfoAlbum];
+
+      _MRNowPlayingClientProtobuf *client = [[_MRNowPlayingClientProtobuf alloc]
+          initWithData:
+              [info objectForKey:
+                        kMRMediaRemoteNowPlayingInfoClientPropertiesData]];
+      NSData *mediaRemoteArtwork =
+          [info objectForKey:kMRMediaRemoteNowPlayingInfoArtworkData];
+      NSString *malbumArtworkChecksum =
+          mediaRemoteArtwork == nil ? nil : [mediaRemoteArtwork sha256];
+
+      NSDate *mtimestamp =
+          [info objectForKey:kMRMediaRemoteNowPlayingInfoTimestamp];
+      NSNumber *mduration =
+          [info objectForKey:kMRMediaRemoteNowPlayingInfoDuration];
+      self->artist = [martist cStringUsingEncoding:NSUTF8StringEncoding];
+      self->title = [mtitle cStringUsingEncoding:NSUTF8StringEncoding];
+      self->album = [malbum cStringUsingEncoding:NSUTF8StringEncoding];
+      if (mediaRemoteArtwork) {
+        self->albumArtwork = [mediaRemoteArtwork bytes];
+        self->albumArtworkLength = [mediaRemoteArtwork length];
+        self->albumArtworkChecksum =
+            [malbumArtworkChecksum cStringUsingEncoding:NSUTF8StringEncoding];
+      }
+      self->timestamp = [mtimestamp timeIntervalSince1970];
+      self->duration = mduration == nil ? 0 : mduration.doubleValue;
+      self->elapsedTime = [[info
+          objectForKey:kMRMediaRemoteNowPlayingInfoElapsedTime] doubleValue];
+    }
+    dispatch_group_leave(g);
+  });
+  dispatch_group_wait(g, DISPATCH_TIME_FOREVER);
 }
 
-- (void)applicationDidFinishLaunching:(NSNotification *)aNotification
-{
-    nowplaying_ready();
+- (void)setElapsedTime:(NSNumber *)elapsed {
+  double _elapsed = [elapsed doubleValue];
+  self->elapsedTime = _elapsed;
+  MRMediaRemoteSetElapsedTime(_elapsed);
 }
 
-- (void)applicationWillTerminate:(NSNotification *)aNotification
-{
-  nowplaying_on_exit();
+- (void)playPause {
+  MRMediaRemoteSendCommand(MRMediaRemoteCommandTogglePlayPause, nil);
 }
 
-- (void) quit
-{
+- (void)play {
+  MRMediaRemoteSendCommand(MRMediaRemoteCommandPlay, nil);
+}
+
+- (void)pause {
+  MRMediaRemoteSendCommand(MRMediaRemoteCommandPause, nil);
+}
+
+- (void)stop {
+  MRMediaRemoteSendCommand(MRMediaRemoteCommandStop, nil);
+}
+
+- (void)next {
+  MRMediaRemoteSendCommand(MRMediaRemoteCommandNextTrack, nil);
+}
+
+- (void)previous {
+  MRMediaRemoteSendCommand(MRMediaRemoteCommandPreviousTrack, nil);
+}
+
+- (void)quit {
   [NSApp terminate:self];
 }
 @end
 
-bool internalLoop = false;
 AppDelegate *owner;
 
-void setInternalLoop(bool i) {
-    internalLoop = i;
-}
-
 void registerNowplaying(void) {
-  if (!internalLoop) { // with an external loop we don't take ownership of the app
-    return;
-  }
-
   owner = [[AppDelegate alloc] init];
   [[NSApplication sharedApplication] setDelegate:owner];
 
   // A workaround to avoid crashing on macOS versions before Catalina. Somehow
   // SIGSEGV would happen inside AppKit if [NSApp run] is called from a
   // different function, even if that function is called right after this.
-  if (floor(NSAppKitVersionNumber) <= /*NSAppKitVersionNumber10_14*/ 1671){
+  if (floor(NSAppKitVersionNumber) <= /*NSAppKitVersionNumber10_14*/ 1671) {
     [NSApp run];
   }
 }
 
-void nativeEnd(void) {
-    nowplaying_on_exit();
-}
-
 int nativeLoop(void) {
-  if (floor(NSAppKitVersionNumber) > /*NSAppKitVersionNumber10_14*/ 1671){
+  if (floor(NSAppKitVersionNumber) > /*NSAppKitVersionNumber10_14*/ 1671) {
     [NSApp run];
   }
   return EXIT_SUCCESS;
 }
 
-void nativeStart(void) {
-  owner = [[AppDelegate alloc] init];
-
-  NSNotification *launched = [NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification
-                                                        object:[NSApplication sharedApplication]];
-  [owner applicationDidFinishLaunching:launched];
-}
-
 void runInMainThread(SEL method, id object) {
-  [owner
-    performSelectorOnMainThread:method
-                     withObject:object
-                  waitUntilDone: YES];
+  [owner performSelectorOnMainThread:method
+                          withObject:object
+                       waitUntilDone:YES];
 }
 
-void quit() {
-  runInMainThread(@selector(quit), nil);
+void quit() { runInMainThread(@selector(quit), nil); }
+
+bool IsPlaying() {
+  runInMainThread(@selector(isPlaying), nil);
+    return owner->isPlaying;
 }
 
-int main(int argc, const char * argv[]) {
-    NSBundle *privateFramework = [[NSBundle alloc] initWithPath:@"/System/Library/PrivateFrameworks/MediaRemote.framework"];
-    [privateFramework load];
-    NSLog(@"Hello, World\n");
-    [NSThread sleepForTimeInterval:3.0f];
-    setInternalLoop(true);
-    registerNowplaying();
-    nativeLoop();
-    return 0;
+void GetMetadata(struct Metadata *metadata) {
+  runInMainThread(@selector(getMetadata), nil);
+  if (metadata) {
+    metadata->artist = owner->artist;
+    metadata->title = owner->title;
+    metadata->album = owner->album;
+    metadata->albumArtwork = owner->albumArtwork;
+    metadata->albumArtworkLength = owner->albumArtworkLength;
+    metadata->albumArtworkChecksum = owner->albumArtworkChecksum;
+    metadata->timestamp = owner->timestamp;
+    metadata->duration = owner->duration;
+    metadata->elapsedTime = owner->elapsedTime;
+  }
 }
+
+void PlayPause() { runInMainThread(@selector(playPause), nil); }
+
+void Play() { runInMainThread(@selector(play), nil); }
+
+void Pause() { runInMainThread(@selector(pause), nil); }
+
+void Stop() { runInMainThread(@selector(stop), nil); }
+
+void Next() { runInMainThread(@selector(next), nil); }
+
+void Previous() { runInMainThread(@selector(previous), nil); }
+
+void SetElapsedTime(double elapsedTime) {
+  NSNumber *elapsed = [NSNumber numberWithDouble:elapsedTime];
+  runInMainThread(@selector(setElapsedTime:), (id)elapsed);
+}
+
+// int main(int argc, const char * argv[]) {
+//     registerNowplaying();
+//     nativeLoop();
+//     return 0;
+// }

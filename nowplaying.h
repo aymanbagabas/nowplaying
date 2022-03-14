@@ -1,30 +1,38 @@
+#ifndef NOWPLAYING_H
+#define NOWPLAYING_H
+
+#include <stdlib.h>
+#include "unistd.h"
 #include "stdbool.h"
 
 struct Metadata {
-    bool isPlaying;
     const char *title;
     const char *artist;
     const char *album;
     const void *albumArtwork;
     size_t albumArtworkLength;
     const char *albumArtworkChecksum;
-    long int timestamp;
+    double timestamp;
     double duration;
     double elapsedTime;
 };
 
-extern void nowplaying_ready(void);
-extern void nowplaying_on_exit(void);
 void registerNowplaying(void);
-void nativeEnd(void);
 int nativeLoop(void);
-void nativeStart(void);
 void quit(void);
 
-struct Metadata *GetMetadata(void);
-void TogglePlayPause(void);
+bool IsPlaying(void);
+void GetMetadata(struct Metadata *metadata);
+void PlayPause(void);
 void Play(void);
 void Pause(void);
+void Stop(void);
 void Previous(void);
 void Next(void);
 void SetElapsedTime(double elapsedTime);
+
+extern void onInfoChange(void);
+extern void onPlayerChange(void);
+extern void onStatusChange(void);
+
+#endif
