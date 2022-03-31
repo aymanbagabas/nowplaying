@@ -85,17 +85,17 @@ func (v *IGlobalSystemMediaTransportControlsSessionManagerStatics) VTable() *IGl
 	return (*IGlobalSystemMediaTransportControlsSessionManagerStaticsVtbl)(unsafe.Pointer(v.RawVTable))
 }
 
-func (v *IGlobalSystemMediaTransportControlsSessionManagerStatics) RequestAsync() *IAsyncGlobalSystemMediaTransportControlsSessionManager {
-	var async uintptr
+func (v *IGlobalSystemMediaTransportControlsSessionManagerStatics) RequestAsync() (*Async, error) {
+	handler := NewHandler(IID_IGlobalSystemMediaTransportControlsSessionManagerHandler)
+	async := NewAsync(IID_IAsyncOperationGlobalSystemMediaTransportControlsSessionManager, handler)
 	hr, _, _ := syscall.Syscall(
 		v.VTable().RequestAsync,
 		2,
 		uintptr(unsafe.Pointer(v)),
-		uintptr(unsafe.Pointer(&async)),
+		uintptr(unsafe.Pointer(async)),
 		0,
 	)
-	mustSucceed(hr)
-	return (*IAsyncGlobalSystemMediaTransportControlsSessionManager)(unsafe.Pointer(&async))
+	return async, makeError(hr)
 }
 
 /*

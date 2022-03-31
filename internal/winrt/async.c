@@ -9,11 +9,15 @@
 
 #include <stdint.h>
 
+#define E_NOTIMPL 0x80004001
+
 // Note: these functions have a different signature but because they are only
 // used as function pointers (and never called) and because they use C name
 // mangling, the signature doesn't really matter.
 void winrt_Async_QueryInterface(void);
-void winrt_Async_GetIids(void);
+void winrt_Async_put_Completed(void);
+void winrt_Async_get_Completed(void);
+void winrt_Async_GetResults(void);
 
 // This is the contract the functions below should adhere to:
 // https://docs.microsoft.com/en-us/windows/win32/api/unknwn/nn-unknwn-iunknown
@@ -32,12 +36,29 @@ static uint64_t winrt_Async_Release(void) {
 	return 1;
 }
 
+static uint64_t winrt_Async_GetIids(void) {
+	return E_NOTIMPL;
+}
+
+static uint64_t winrt_Async_GetRuntimeClassName(void) {
+	return E_NOTIMPL;
+}
+
+static uint64_t winrt_Async_GetTrustLevel(void) {
+	return E_NOTIMPL;
+}
+
 // The Vtable structure for WinRT event interfaces.
 typedef struct {
 	void *QueryInterface;
 	void *AddRef;
 	void *Release;
-	void *Invoke;
+	void *GetIids;
+	void *GetRuntimeClassName;
+	void *GetTrustLevel;
+	void *put_Completed;
+	void *get_Completed;
+	void *GetResults;
 } AsyncVtbl_t;
 
     // HRESULT (STDMETHODCALLTYPE* GetIids)(__FIAsyncOperation_1_Windows__CMedia__CControl__CGlobalSystemMediaTransportControlsSessionManager* This,
@@ -55,13 +76,18 @@ typedef struct {
     //     __x_ABI_CWindows_CMedia_CControl_CIGlobalSystemMediaTransportControlsSessionManager** result);
 // The Vtable itself. It can be kept constant.
 static const AsyncVtbl_t winrt_AsyncVtbl = {
-	(void*)winrt_Async_GetIids,
 	(void*)winrt_Async_QueryInterface,
 	(void*)winrt_Async_AddRef,
 	(void*)winrt_Async_Release,
+	(void*)winrt_Async_GetIids,
+	(void*)winrt_Async_GetRuntimeClassName,
+	(void*)winrt_Async_GetTrustLevel,
+	(void*)winrt_Async_put_Completed,
+	(void*)winrt_Async_get_Completed,
+	(void*)winrt_Async_GetResults,
 };
 
 // A small helper function to get the Vtable.
-const AsyncVtbl_t * winrt_getAsyncVtbl(void) {
+const AsyncVtbl_t *winrt_getAsyncVtbl(void) {
 	return &winrt_AsyncVtbl;
 }

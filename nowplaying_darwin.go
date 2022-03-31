@@ -21,15 +21,16 @@ func (np *nowplaying) IsPlaying() bool {
 func (np *nowplaying) GetMetadata() *Metadata {
 	m := C.struct_Metadata{}
 	C.GetMetadata(&m)
+	et := float64(m.elapsedTime)
 	metadata := &Metadata{
 		Title:     C.GoString(m.title),
 		Artist:    C.GoString(m.artist),
 		Album:     C.GoString(m.album),
 		Artwork:   C.GoBytes(unsafe.Pointer(m.albumArtwork), C.int(m.albumArtworkLength)),
 		Duration:  float64(m.duration),
-		Position:  float64(m.elapsedTime),
 		Timestamp: int64(m.timestamp),
 	}
+	metadata.Position = np.position(np.IsPlaying(), et, metadata.Timestamp)
 	return metadata
 }
 
@@ -46,7 +47,11 @@ func (np *nowplaying) Pause() {
 }
 
 func (np *nowplaying) Stop() {
-	C.Stop()
+	// MacOS does have a stop command, but it's not working
+	// so we'll just pause and set the position to 0
+	// C.Stop()
+	np.Pause()
+	np.SetPosition(0)
 }
 
 func (np *nowplaying) Next() {
@@ -57,16 +62,17 @@ func (np *nowplaying) Previous() {
 	C.Previous()
 }
 
-func (np *nowplaying) Position() float64 {
-	is := np.IsPlaying()
-	m := np.GetMetadata()
-	pos := m.Position
+func (np *nowplaying) position(is bool, pos float64, ts int64) float64 {
 	if is {
-		ts := time.Unix(m.Timestamp, 0)
-		ets := time.Since(ts).Seconds()
+		t := time.Unix(ts, 0)
+		ets := time.Since(t).Seconds()
 		return ets + pos
 	}
 	return pos
+}
+
+func (np *nowplaying) Position() float64 {
+	return np.GetMetadata().Position
 }
 
 func (np *nowplaying) SetPosition(position float64) {
