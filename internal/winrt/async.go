@@ -37,11 +37,10 @@ type Async struct {
 	Result  *ole.IInspectable
 }
 
-func NewAsync(iid *ole.GUID, handler *Handler) *Async {
+func NewAsync(iid *ole.GUID) *Async {
 	async := (*Async)(C.malloc(C.size_t(unsafe.Sizeof(Async{}))))
 	async.RawVTable = (*interface{})(C.winrt_getAsyncVtbl())
 	async.IID = iid
-	async.Handler = handler
 	return async
 }
 
@@ -77,24 +76,22 @@ func winrt_Async_QueryInterface(asyncPtr, iidPtr unsafe.Pointer, ppvObject *unsa
 func winrt_Async_put_Completed(asyncPtr, handlerPtr unsafe.Pointer) uintptr {
 	log.Print("winrt_Async_put_Completed")
 	async := (*Async)(asyncPtr)
-	handler := (*Handler)(handlerPtr)
-	async.Handler = handler
+	async.Handler = (*Handler)(handlerPtr)
 	return ole.S_OK
 }
 
 //export winrt_Async_get_Completed
-func winrt_Async_get_Completed(asyncPtr unsafe.Pointer, handlerPtr uintptr) uintptr {
+func winrt_Async_get_Completed(asyncPtr, handlerPtr unsafe.Pointer) uintptr {
 	log.Print("winrt_Async_get_Completed")
 	async := (*Async)(asyncPtr)
-	async.Handler = (*Handler)(unsafe.Pointer(handlerPtr))
+	async.Handler = (*Handler)(unsafe.Pointer(&handlerPtr))
 	return ole.S_OK
 }
 
 //export winrt_Async_GetResults
-func winrt_Async_GetResults(asyncPtr unsafe.Pointer, resultPtr uintptr) uintptr {
+func winrt_Async_GetResults(asyncPtr, resultPtr unsafe.Pointer) uintptr {
 	log.Print("winrt_Async_GetResults")
 	async := (*Async)(asyncPtr)
-	result := (*ole.IInspectable)(unsafe.Pointer(resultPtr))
-	async.Result = result
+	async.Result = (*ole.IInspectable)(unsafe.Pointer(&resultPtr))
 	return ole.S_OK
 }

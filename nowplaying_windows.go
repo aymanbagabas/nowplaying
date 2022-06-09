@@ -28,9 +28,7 @@ func (n *nowplaying) Start() {
 	if err != nil {
 		log.Panicf("manager %s", err)
 	}
-	sess, err := man.RequestAsync()
-	log.Print(sess.Handler.Status)
-	time.Sleep(time.Second * 5)
+	sess := man.RequestAsync()
 	log.Print(sess.Handler.Status)
 	time.Sleep(time.Second * 5)
 	log.Print(sess.Handler.Status)

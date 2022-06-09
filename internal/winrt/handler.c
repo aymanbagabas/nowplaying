@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <stdint.h>
 
 // Note: these functions have a different signature but because they are only
@@ -10,11 +11,13 @@ void winrt_Handler_QueryInterface(void);
 // https://docs.microsoft.com/en-us/windows/win32/api/unknwn/nn-unknwn-iunknown
 
 static uint64_t winrt_Handler_AddRef(void) {
+	printf("winrt_Handler_AddRef\n");
 	// This is safe, see winrt_Handler_Release.
 	return 2;
 }
 
 static uint64_t winrt_Handler_Release(void) {
+	printf("winrt_Handler_Release\n");
 	// Pretend there is one reference left.
 	// The docs say:
 	// > This value is intended to be used only for test purposes.

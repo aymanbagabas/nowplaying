@@ -20,3 +20,8 @@ Carthage/Checkouts/
 Carthage/Build/
 
 Config.xcconfig
+
+
+# Added by cargo
+
+/target

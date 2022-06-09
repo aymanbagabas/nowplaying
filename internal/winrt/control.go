@@ -1,6 +1,9 @@
 package winrt
 
+// const void * winrt_getControlVtbl(void);
+import "C"
 import (
+	"log"
 	"syscall"
 	"unsafe"
 
@@ -60,6 +63,7 @@ func GlobalSystemMediaTransportControlsSessionManager() (*IGlobalSystemMediaTran
 		return nil, err
 	}
 	man := inspectable.MustQueryInterface(IID_IGlobalSystemMediaTransportControlsSessionManagerStatics)
+	man.RawVTable = (*interface{})(C.winrt_getControlVtbl())
 	return (*IGlobalSystemMediaTransportControlsSessionManagerStatics)(unsafe.Pointer(man)), nil
 }
 
@@ -74,28 +78,68 @@ interface IGlobalSystemMediaTransportControlsSessionManagerStatics : IInspectabl
 */
 type IGlobalSystemMediaTransportControlsSessionManagerStatics struct {
 	ole.IInspectable
+	IID   *ole.GUID
+	Async *Async
 }
 
 type IGlobalSystemMediaTransportControlsSessionManagerStaticsVtbl struct {
 	ole.IInspectableVtbl
-	RequestAsync uintptr // [out] [retval] Windows.Foundation.IAsyncOperation<Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager*>** operation;
+	QueryInterface      uintptr
+	AddRef              uintptr
+	Release             uintptr
+	GetIids             uintptr
+	GetRuntimeClassName uintptr
+	GetTrustLevel       uintptr
+	RequestAsync        uintptr // HRESULT RequestAsync([out] [retval] Windows.Foundation.IAsyncOperation<Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager*>** operation);
 }
 
 func (v *IGlobalSystemMediaTransportControlsSessionManagerStatics) VTable() *IGlobalSystemMediaTransportControlsSessionManagerStaticsVtbl {
 	return (*IGlobalSystemMediaTransportControlsSessionManagerStaticsVtbl)(unsafe.Pointer(v.RawVTable))
 }
 
-func (v *IGlobalSystemMediaTransportControlsSessionManagerStatics) RequestAsync() (*Async, error) {
-	handler := NewHandler(IID_IGlobalSystemMediaTransportControlsSessionManagerHandler)
-	async := NewAsync(IID_IAsyncOperationGlobalSystemMediaTransportControlsSessionManager, handler)
-	hr, _, _ := syscall.Syscall(
+//export winrt_Control_QueryInterface
+func winrt_Control_QueryInterface(asyncPtr, iidPtr unsafe.Pointer, ppvObject *unsafe.Pointer) uintptr {
+	log.Print("winrt_Control_QueryInterface")
+	// This function must adhere to the QueryInterface defined here:
+	// https://docs.microsoft.com/en-us/windows/win32/api/unknwn/nn-unknwn-iunknown
+	iid := (*ole.GUID)(iidPtr)
+	async := (*IGlobalSystemMediaTransportControlsSessionManagerStatics)(asyncPtr)
+	async.IID = IID_IGlobalSystemMediaTransportControlsSessionManagerStatics
+	if ole.IsEqualGUID(iid, async.IID) {
+		// This is us.
+		*ppvObject = asyncPtr
+		return ole.S_OK
+	}
+	if ole.IsEqualGUID(iid, ole.IID_IUnknown) {
+		// This is our parent. There are some limitations as to what we can
+		// return here, but returning the *Event pointer is fine.
+		*ppvObject = asyncPtr
+		return ole.S_OK
+	}
+	return ole.E_NOINTERFACE
+}
+
+//export winrt_Control_RequestAsync
+func winrt_Control_RequestAsync(manPtr unsafe.Pointer, operationPtr *unsafe.Pointer) uintptr {
+	log.Printf("winrt_Control_RequestAsync")
+	v := (*IGlobalSystemMediaTransportControlsSessionManagerStatics)(manPtr)
+	async := (*Async)(*operationPtr)
+	v.Async = async
+	return ole.S_OK
+}
+
+func (v *IGlobalSystemMediaTransportControlsSessionManagerStatics) RequestAsync() *Async {
+	async := NewAsync(IID_IAsyncOperationGlobalSystemMediaTransportControlsSessionManager)
+	hr, _, err := syscall.Syscall(
 		v.VTable().RequestAsync,
 		2,
 		uintptr(unsafe.Pointer(v)),
-		uintptr(unsafe.Pointer(async)),
+		uintptr(unsafe.Pointer(&async)),
 		0,
 	)
-	return async, makeError(hr)
+	log.Printf("err: %v", err.Error())
+	mustSucceed(hr)
+	return async
 }
 
 /*

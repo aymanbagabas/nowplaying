@@ -1,9 +1,11 @@
 package nowplaying
 
 /*
+   // Use export CGO_LDFLAGS_ALLOW=".*" to allow unknown flags
+
    #cgo darwin CFLAGS: -DDARWIN -x objective-c -fobjc-arc -I${SRCDIR}/include
    #cgo darwin LDFLAGS: -iframework /System/Library/PrivateFrameworks -lobjc -framework MediaRemote -framework Cocoa
-   #include "nowplaying.h"
+   #include "nowplaying_darwin.h"
 */
 import "C"
 import (

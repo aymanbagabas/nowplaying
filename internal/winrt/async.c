@@ -7,6 +7,7 @@
 //     in pure Go. It might be possible using reflect, but due the the previous
 //     issue I haven't investigated that.
 
+#include <stdio.h>
 #include <stdint.h>
 
 #define E_NOTIMPL 0x80004001
@@ -23,11 +24,13 @@ void winrt_Async_GetResults(void);
 // https://docs.microsoft.com/en-us/windows/win32/api/unknwn/nn-unknwn-iunknown
 
 static uint64_t winrt_Async_AddRef(void) {
+	printf("winrt_Async_AddRef\n");
 	// This is safe, see winrt_Async_Release.
 	return 2;
 }
 
 static uint64_t winrt_Async_Release(void) {
+	printf("winrt_Async_Release\n");
 	// Pretend there is one reference left.
 	// The docs say:
 	// > This value is intended to be used only for test purposes.
@@ -37,14 +40,17 @@ static uint64_t winrt_Async_Release(void) {
 }
 
 static uint64_t winrt_Async_GetIids(void) {
+	printf("winrt_Async_GetIids\n");
 	return E_NOTIMPL;
 }
 
 static uint64_t winrt_Async_GetRuntimeClassName(void) {
+	printf("winrt_Async_GetRuntimeClassName\n");
 	return E_NOTIMPL;
 }
 
 static uint64_t winrt_Async_GetTrustLevel(void) {
+	printf("winrt_Async_GetTrustLevel\n");
 	return E_NOTIMPL;
 }
 
