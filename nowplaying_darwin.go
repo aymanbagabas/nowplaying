@@ -5,7 +5,7 @@ package nowplaying
 
    #cgo darwin CFLAGS: -DDARWIN -x objective-c -fobjc-arc -I${SRCDIR}/include
    #cgo darwin LDFLAGS: -iframework /System/Library/PrivateFrameworks -lobjc -framework MediaRemote -framework Cocoa
-   #include "nowplaying_darwin.h"
+   #include "nowplaying.h"
 */
 import "C"
 import (

@@ -1,4 +1,4 @@
-#import "nowplaying_darwin.h"
+#import "nowplaying.h"
 #import <Cocoa/Cocoa.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
