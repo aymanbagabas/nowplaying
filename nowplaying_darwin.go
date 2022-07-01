@@ -15,6 +15,24 @@ import (
 
 type nowplaying struct{}
 
+func init() {
+	runtime.LockOSThread()
+}
+
+func New() Nowplaying {
+	np := &nowplaying{}
+	C.registerNowplaying()
+	return np
+}
+
+func (np *nowplaying) Close() {
+	C.quit()
+}
+
+func (np *nowplaying) Start() {
+	C.nativeLoop()
+}
+
 func (np *nowplaying) IsPlaying() bool {
 	is := bool(C.IsPlaying())
 	return is
@@ -25,14 +43,13 @@ func (np *nowplaying) GetMetadata() *Metadata {
 	C.GetMetadata(&m)
 	et := float64(m.elapsedTime)
 	metadata := &Metadata{
-		Title:     C.GoString(m.title),
-		Artist:    C.GoString(m.artist),
-		Album:     C.GoString(m.album),
-		Artwork:   C.GoBytes(unsafe.Pointer(m.albumArtwork), C.int(m.albumArtworkLength)),
-		Duration:  float64(m.duration),
-		Timestamp: int64(m.timestamp),
+		Title:    C.GoString(m.title),
+		Artist:   C.GoString(m.artist),
+		Album:    C.GoString(m.album),
+		Artwork:  C.GoBytes(unsafe.Pointer(m.albumArtwork), C.int(m.albumArtworkLength)),
+		Duration: float64(m.duration),
 	}
-	metadata.Position = np.position(np.IsPlaying(), et, metadata.Timestamp)
+	metadata.Position = np.position(np.IsPlaying(), et, int64(m.timestamp))
 	return metadata
 }
 
@@ -84,20 +101,6 @@ func (np *nowplaying) SetPosition(position float64) {
 func (np *nowplaying) Seek(offset float64) {
 	pos := np.Position()
 	np.SetPosition(pos + offset)
-}
-
-func (np *nowplaying) Close() {
-	C.quit()
-}
-
-func New() Nowplaying {
-	np := &nowplaying{}
-	C.registerNowplaying()
-	return np
-}
-
-func (np *nowplaying) Start() {
-	C.nativeLoop()
 }
 
 //export onInfoChange
