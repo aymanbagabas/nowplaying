@@ -5,40 +5,31 @@ package nowplaying
 
    #cgo darwin CFLAGS: -DDARWIN -x objective-c -fobjc-arc -I${SRCDIR}/include
    #cgo darwin LDFLAGS: -iframework /System/Library/PrivateFrameworks -lobjc -framework MediaRemote -framework Cocoa
-   #include "nowplaying.h"
+   #include "nowplaying_darwin.h"
 */
 import "C"
 import (
+	"runtime"
 	"time"
 	"unsafe"
 )
 
-type nowplaying struct{}
-
 func init() {
 	runtime.LockOSThread()
-}
-
-func New() Nowplaying {
-	np := &nowplaying{}
 	C.registerNowplaying()
-	return np
+	go C.nativeLoop()
 }
 
-func (np *nowplaying) Close() {
+func Close() {
 	C.quit()
 }
 
-func (np *nowplaying) Start() {
-	C.nativeLoop()
-}
-
-func (np *nowplaying) IsPlaying() bool {
+func IsPlaying() bool {
 	is := bool(C.IsPlaying())
 	return is
 }
 
-func (np *nowplaying) GetMetadata() *Metadata {
+func GetMetadata() *Metadata {
 	m := C.struct_Metadata{}
 	C.GetMetadata(&m)
 	et := float64(m.elapsedTime)
@@ -49,39 +40,39 @@ func (np *nowplaying) GetMetadata() *Metadata {
 		Artwork:  C.GoBytes(unsafe.Pointer(m.albumArtwork), C.int(m.albumArtworkLength)),
 		Duration: float64(m.duration),
 	}
-	metadata.Position = np.position(np.IsPlaying(), et, int64(m.timestamp))
+	metadata.Position = position(IsPlaying(), et, int64(m.timestamp))
 	return metadata
 }
 
-func (np *nowplaying) PlayPause() {
+func PlayPause() {
 	C.PlayPause()
 }
 
-func (np *nowplaying) Play() {
+func Play() {
 	C.Play()
 }
 
-func (np *nowplaying) Pause() {
+func Pause() {
 	C.Pause()
 }
 
-func (np *nowplaying) Stop() {
+func Stop() {
 	// MacOS does have a stop command, but it's not working
 	// so we'll just pause and set the position to 0
 	// C.Stop()
-	np.Pause()
-	np.SetPosition(0)
+	Pause()
+	SetPosition(0)
 }
 
-func (np *nowplaying) Next() {
+func Next() {
 	C.Next()
 }
 
-func (np *nowplaying) Previous() {
+func Previous() {
 	C.Previous()
 }
 
-func (np *nowplaying) position(is bool, pos float64, ts int64) float64 {
+func position(is bool, pos float64, ts int64) float64 {
 	if is {
 		t := time.Unix(ts, 0)
 		ets := time.Since(t).Seconds()
@@ -90,17 +81,17 @@ func (np *nowplaying) position(is bool, pos float64, ts int64) float64 {
 	return pos
 }
 
-func (np *nowplaying) Position() float64 {
-	return np.GetMetadata().Position
+func Position() float64 {
+	return GetMetadata().Position
 }
 
-func (np *nowplaying) SetPosition(position float64) {
+func SetPosition(position float64) {
 	C.SetElapsedTime(C.double(position))
 }
 
-func (np *nowplaying) Seek(offset float64) {
-	pos := np.Position()
-	np.SetPosition(pos + offset)
+func Seek(offset float64) {
+	pos := Position()
+	SetPosition(pos + offset)
 }
 
 //export onInfoChange

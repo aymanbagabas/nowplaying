@@ -41,15 +41,7 @@ $rv = {{ if .Async }}Await ($session.{{ .Command }}) ([{{ .AsyncType }}]){{ else
 	`)
 }
 
-type nowplaying struct{}
-
-func New() Nowplaying {
-	return &nowplaying{}
-}
-
-func (n *nowplaying) Close() {}
-
-func (n *nowplaying) Start() {}
+func Close() {}
 
 type action struct {
 	Command   string
@@ -74,7 +66,7 @@ func execAction(a action) (string, error) {
 	return strings.TrimSpace(string(rv)), nil
 }
 
-func (np *nowplaying) playbackStatus() (string, error) {
+func playbackStatus() (string, error) {
 	is, err := execAction(action{
 		Command: "GetPlaybackInfo()",
 		Other:   "$rv.PlaybackStatus",
@@ -85,8 +77,8 @@ func (np *nowplaying) playbackStatus() (string, error) {
 	return is, nil
 }
 
-func (np *nowplaying) IsPlaying() bool {
-	is, err := np.playbackStatus()
+func IsPlaying() bool {
+	is, err := playbackStatus()
 	if err != nil {
 		log.Println(err)
 		return false
@@ -110,7 +102,7 @@ type props struct {
 	Title      string
 }
 
-func (np *nowplaying) properties() (*props, error) {
+func properties() (*props, error) {
 	is, err := execAction(action{
 		Command:   "TryGetMediaPropertiesAsync()",
 		Async:     true,
@@ -139,7 +131,7 @@ type timeprops struct {
 	StartTime time.Time
 }
 
-func (np *nowplaying) timeline() (*timeprops, error) {
+func timeline() (*timeprops, error) {
 	is, err := execAction(action{
 		Command: "GetTimelineProperties()",
 	})
@@ -171,13 +163,13 @@ func (np *nowplaying) timeline() (*timeprops, error) {
 	return t, nil
 }
 
-func (np *nowplaying) GetMetadata() *Metadata {
-	pr, err := np.properties()
+func GetMetadata() *Metadata {
+	pr, err := properties()
 	if err != nil {
 		log.Println(err)
 		return nil
 	}
-	ti, err := np.timeline()
+	ti, err := timeline()
 	if err != nil {
 		log.Println(err)
 		return nil
@@ -192,7 +184,7 @@ func (np *nowplaying) GetMetadata() *Metadata {
 	return md
 }
 
-func (np *nowplaying) PlayPause() {
+func PlayPause() {
 	_, err := execAction(action{
 		Command:   "TryTogglePlayPauseAsync()",
 		Async:     true,
@@ -203,7 +195,7 @@ func (np *nowplaying) PlayPause() {
 	}
 }
 
-func (np *nowplaying) Play() {
+func Play() {
 	_, err := execAction(action{
 		Command:   "TryPlayAsync()",
 		Async:     true,
@@ -214,7 +206,7 @@ func (np *nowplaying) Play() {
 	}
 }
 
-func (np *nowplaying) Pause() {
+func Pause() {
 	_, err := execAction(action{
 		Command:   "TryPauseAsync()",
 		Async:     true,
@@ -225,7 +217,7 @@ func (np *nowplaying) Pause() {
 	}
 }
 
-func (np *nowplaying) Stop() {
+func Stop() {
 	_, err := execAction(action{
 		Command:   "TryStopAsync()",
 		Async:     true,
@@ -236,7 +228,7 @@ func (np *nowplaying) Stop() {
 	}
 }
 
-func (np *nowplaying) Next() {
+func Next() {
 	_, err := execAction(action{
 		Command:   "TrySkipNextAsync()",
 		Async:     true,
@@ -247,7 +239,7 @@ func (np *nowplaying) Next() {
 	}
 }
 
-func (np *nowplaying) Previous() {
+func Previous() {
 	_, err := execAction(action{
 		Command:   "TrySkipPreviousAsync()",
 		Async:     true,
@@ -258,11 +250,11 @@ func (np *nowplaying) Previous() {
 	}
 }
 
-func (np *nowplaying) Position() float64 {
-	return np.GetMetadata().Position
+func Position() float64 {
+	return GetMetadata().Position
 }
 
-func (np *nowplaying) SetPosition(position float64) {
+func SetPosition(position float64) {
 	_, err := execAction(action{
 		Command: fmt.Sprintf(
 			"TryChangePlaybackPositionAsync(%d)",
@@ -275,9 +267,9 @@ func (np *nowplaying) SetPosition(position float64) {
 	}
 }
 
-func (np *nowplaying) Seek(offset float64) {
-	pos := np.Position()
-	np.SetPosition(pos + offset)
+func Seek(offset float64) {
+	pos := Position()
+	SetPosition(pos + offset)
 }
 
 func execScript(content string) ([]byte, error) {

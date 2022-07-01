@@ -3,12 +3,10 @@ package main
 import (
 	"fmt"
 
-	np "github.com/aymanbagabas/nowplaying"
+	now "github.com/aymanbagabas/nowplaying"
 )
 
 func main() {
-	p := np.New()
-	go p.Start()
 	// np.OnInfoChange = func() {
 	// 	fmt.Print("info changed")
 	// 	_ = p.IsPlaying()
@@ -25,11 +23,11 @@ func main() {
 	// 	is := p.IsPlaying()
 	// 	fmt.Printf("is playing: %t", is)
 	// }
-	defer p.Close()
-	is := p.IsPlaying()
+	defer now.Close()
+	is := now.IsPlaying()
 	fmt.Printf("Is Playing: %v\n", is)
-	p.SetPosition(10)
-	m := p.GetMetadata()
+	// now.SetPosition(10)
+	m := now.GetMetadata()
 	fmt.Printf("%s %f/%f\n", m.Title, m.Position, m.Duration)
 	// f, err := os.Create("artwork.jpg")
 	// if err != nil {
@@ -38,5 +36,5 @@ func main() {
 	// defer f.Close()
 	// f.Write(m.Artwork)
 	// p.Start()
-	// p.PlayPause()
+	// now.PlayPause()
 }
