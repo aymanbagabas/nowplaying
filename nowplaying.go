@@ -1,7 +1,9 @@
 package nowplaying
 
 import (
-	"runtime"
+	"io"
+	"log"
+	"os"
 )
 
 var (
@@ -11,13 +13,12 @@ var (
 )
 
 type Metadata struct {
-	Title     string
-	Artist    string
-	Album     string
-	Artwork   []byte
-	Duration  float64
-	Position  float64
-	Timestamp int64
+	Title    string
+	Artist   string
+	Album    string
+	Artwork  []byte
+	Duration float64
+	Position float64
 }
 
 type Nowplaying interface {
@@ -37,5 +38,14 @@ type Nowplaying interface {
 }
 
 func init() {
-	runtime.LockOSThread()
+	env := os.Getenv("NOWPLAYING_DEBUG")
+	log.SetOutput(io.Discard)
+	if len(env) > 0 {
+		f, err := os.Open(env)
+		if err != nil {
+			log.Fatalln(err)
+		}
+		defer f.Close()
+		log.SetOutput(f)
+	}
 }
