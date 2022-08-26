@@ -1,80 +1,29 @@
 package nowplaying
 
 import (
-	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"log"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"regexp"
-	"strings"
-	"syscall"
-	"text/template"
 	"time"
+
+	"github.com/zzl/go-winrtapi/winrt"
 )
 
 var (
-	ps1Template *template.Template
+	sess winrt
 )
 
 func init() {
-	ps1Template = template.New("nowplaying")
-	ps1Template.Parse(`
-[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime] | Out-Null
-
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` + "`" + `1' })[0]
-Function Await($WinRtTask, $ResultType) {
-	$asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
-	$netTask = $asTask.Invoke($null, @($WinRtTask))
-	$netTask.Wait(-1) | Out-Null
-	$netTask.Result
+	winrt.Initialize()
+	winrt.
 }
 
-$manager = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-$session = $manager.GetCurrentSession()
-$rv = {{ if .Async }}Await ($session.{{ .Command }}) ([{{ .AsyncType }}]){{ else }}$session.{{ .Command }}{{ end }}
-{{ .Other }}
-	`)
+func registerNowplaying() {
 }
 
-func Close() {}
-
-type action struct {
-	Command   string
-	Async     bool
-	AsyncType string
-	Other     string
+func nativeLoop() {
 }
 
-func execAction(a action) (string, error) {
-	var out bytes.Buffer
-	if a.Other == "" {
-		a.Other = "$rv"
-	}
-	err := ps1Template.Execute(&out, a)
-	if err != nil {
-		return "", err
-	}
-	rv, err := execScript(out.String())
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(rv)), nil
-}
-
-func playbackStatus() (string, error) {
-	is, err := execAction(action{
-		Command: "GetPlaybackInfo()",
-		Other:   "$rv.PlaybackStatus",
-	})
-	if err != nil {
-		return "", err
-	}
-	return is, nil
+func quit() {
 }
 
 func IsPlaying() bool {
@@ -85,84 +34,6 @@ func IsPlaying() bool {
 	}
 	return is == "Playing"
 }
-
-var lineRegex = regexp.MustCompile(`^\w+\s+:\s*(.*)$`)
-
-func findLine(l string) string {
-	finds := lineRegex.FindStringSubmatch(l)
-	if len(finds) > 1 {
-		return strings.Trim(finds[1], "\r")
-	}
-	return ""
-}
-
-type props struct {
-	AlbumTitle string
-	Artist     string
-	Title      string
-}
-
-func properties() (*props, error) {
-	is, err := execAction(action{
-		Command:   "TryGetMediaPropertiesAsync()",
-		Async:     true,
-		AsyncType: "Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties",
-	})
-	if err != nil {
-		return nil, err
-	}
-	p := &props{}
-	for _, l := range strings.Split(is, "\n") {
-		switch {
-		case strings.HasPrefix(l, "Title"):
-			p.Title = findLine(l)
-		case strings.HasPrefix(l, "Artist"):
-			p.Artist = findLine(l)
-		case strings.HasPrefix(l, "AlbumTitle"):
-			p.AlbumTitle = findLine(l)
-		}
-	}
-	return p, nil
-}
-
-type timeprops struct {
-	EndTime   time.Time
-	Position  time.Time
-	StartTime time.Time
-}
-
-func timeline() (*timeprops, error) {
-	is, err := execAction(action{
-		Command: "GetTimelineProperties()",
-	})
-	if err != nil {
-		return nil, err
-	}
-	parseTime := func(s string) time.Time {
-		t, err := time.Parse("15:04:05", s)
-		if err == nil {
-			return t
-		}
-		t, err = time.Parse("15:04:05.0000000", s)
-		if err != nil {
-			return time.Time{}
-		}
-		return t
-	}
-	t := &timeprops{}
-	for _, l := range strings.Split(is, "\n") {
-		switch {
-		case strings.HasPrefix(l, "EndTime"):
-			t.EndTime = parseTime(findLine(l))
-		case strings.HasPrefix(l, "Position"):
-			t.Position = parseTime(findLine(l))
-		case strings.HasPrefix(l, "StartTime"):
-			t.StartTime = parseTime(findLine(l))
-		}
-	}
-	return t, nil
-}
-
 func GetMetadata() *Metadata {
 	pr, err := properties()
 	if err != nil {
@@ -270,29 +141,4 @@ func SetPosition(position float64) {
 func Seek(offset float64) {
 	pos := Position()
 	SetPosition(pos + offset)
-}
-
-func execScript(content string) ([]byte, error) {
-	randBytes := make([]byte, 8)
-	rand.Read(randBytes)
-	var buf bytes.Buffer
-	fp := filepath.Join(os.TempDir(), "nowplaying_"+hex.EncodeToString(randBytes)+".ps1")
-	defer os.Remove(fp)
-	bomUtf8 := []byte{0xEF, 0xBB, 0xBF}
-	out := append(bomUtf8, []byte(content)...)
-	err := os.WriteFile(fp, out, 0644)
-	if err != nil {
-		return nil, err
-	}
-	var er bytes.Buffer
-	cmd := exec.Command("PowerShell", "-ExecutionPolicy", "Bypass", "-File", fp)
-	cmd.Stdout = &buf
-	cmd.Stderr = &er
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	if err = cmd.Run(); err != nil {
-		log.Print(err)
-		log.Print(er.String())
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }

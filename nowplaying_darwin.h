@@ -17,6 +17,8 @@ struct Metadata {
     double elapsedTime;
 };
 
+void nowplaying_ready(void);
+void nowplaying_on_exit(void);
 void registerNowplaying(void);
 int nativeLoop(void);
 void quit(void);

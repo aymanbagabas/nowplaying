@@ -9,18 +9,21 @@ package nowplaying
 */
 import "C"
 import (
-	"runtime"
 	"time"
 	"unsafe"
 )
 
-func init() {
-	runtime.LockOSThread()
+type nowplaying struct{}
+
+func registerNowplaying() {
 	C.registerNowplaying()
-	go C.nativeLoop()
 }
 
-func Close() {
+func nativeLoop() {
+	C.nativeLoop()
+}
+
+func quit() {
 	C.quit()
 }
 
@@ -30,8 +33,10 @@ func IsPlaying() bool {
 }
 
 func GetMetadata() *Metadata {
-	m := C.struct_Metadata{}
-	C.GetMetadata(&m)
+	var m *C.struct_Metadata
+	m = (*C.struct_Metadata)(C.malloc(C.sizeof_struct_Metadata))
+	defer C.free(unsafe.Pointer(m))
+	C.GetMetadata(m)
 	et := float64(m.elapsedTime)
 	metadata := &Metadata{
 		Title:    C.GoString(m.title),
@@ -107,4 +112,14 @@ func onPlayerChange() {
 //export onStatusChange
 func onStatusChange() {
 	OnStatusChange()
+}
+
+//export nowplaying_ready
+func nowplaying_ready() {
+	nowplayingReady()
+}
+
+//export nowplaying_on_exit
+func nowplaying_on_exit() {
+	nowplayingExit()
 }
