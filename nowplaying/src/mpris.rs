@@ -16,6 +16,10 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// The track id that a player reports when it has no track.
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
 
+/// The longest wait for a player to answer. Without a limit, one frozen
+/// player blocks every lookup of the current player.
+const TIMEOUT: Duration = Duration::from_secs(3);
+
 impl From<zbus::Error> for Error {
     fn from(err: zbus::Error) -> Self {
         Error::Platform(Box::new(err))
@@ -28,8 +32,9 @@ pub(crate) struct Client {
 
 impl Client {
     pub fn new() -> Result<Self> {
+        let builder = zbus::connection::Builder::session().method_timeout(TIMEOUT);
         Ok(Self {
-            conn: zbus::block_on(Connection::session())?,
+            conn: zbus::block_on(builder.build())?,
         })
     }
 
