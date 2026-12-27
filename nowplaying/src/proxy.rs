@@ -137,7 +137,7 @@ impl Rule {
         }
         let name = host.trim_start_matches('*').trim_matches('.');
         (!name.is_empty()).then(|| Rule::Domain {
-            name: name.to_owned(),
+            name: ascii_domain(name),
             port,
         })
     }
@@ -165,6 +165,21 @@ impl Rule {
             }
         }
     }
+}
+
+/// Gives the punycode form of a non-ASCII domain, because the url crate
+/// gives the host of a download in that form.
+#[cfg(mpris)]
+fn ascii_domain(name: &str) -> String {
+    match url::Host::parse(name) {
+        Ok(url::Host::Domain(ascii)) => ascii,
+        _ => name.to_owned(),
+    }
+}
+
+#[cfg(not(mpris))]
+fn ascii_domain(name: &str) -> String {
+    name.to_owned()
 }
 
 fn unbracket(host: &str) -> &str {
@@ -237,6 +252,15 @@ mod tests {
                 .no_proxy("*")
                 .bypass("any", 1)
         );
+    }
+
+    #[cfg(mpris)]
+    #[test]
+    fn no_proxy_matches_unicode_domains() {
+        let proxy = Proxy::new("http://p:1").unwrap().no_proxy("BÜCHER.example");
+        assert!(proxy.bypass("xn--bcher-kva.example", 80));
+        assert!(proxy.bypass("shop.xn--bcher-kva.example", 80));
+        assert!(!proxy.bypass("bucher.example", 80));
     }
 
     #[test]

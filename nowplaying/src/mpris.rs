@@ -335,22 +335,68 @@ fn strip_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
         .then(|| &s[prefix.len()..])
 }
 
-/// Reads local artwork: a `file://` address, a plain path, or a `data:`
+/// Reads local artwork: a `file:` address, a plain path, or a `data:`
 /// address. Other addresses, such as web ones, are returned as they are.
 fn load(url: &str) -> Result<Option<Artwork>> {
     if let Some(rest) = strip_prefix(url, "data:") {
         return data_url(rest).map(Some);
     }
-    let path = match strip_prefix(url, "file://") {
-        // Only a local host is valid: `file:///path` or `file://localhost/path`.
-        Some(rest) if rest.starts_with('/') => percent_decode(rest),
-        Some(rest) if strip_prefix(rest, "localhost/").is_some() => percent_decode(&rest[9..]),
-        Some(_) => return Ok(Some(Artwork::Url(url.to_owned()))),
+    let path = match strip_prefix(url, "file:") {
+        Some(rest) => match file_path(rest) {
+            Some(Ok(path)) => path,
+            Some(Err(())) => {
+                return Err(Error::Artwork(
+                    format!("invalid file address: {url}").into(),
+                ));
+            }
+            None => return Ok(Some(Artwork::Url(url.to_owned()))),
+        },
         // A plain path is not an address, so it has no percent escapes.
         None if url.starts_with('/') => url.as_bytes().to_vec(),
         None => return Ok(Some(Artwork::Url(url.to_owned()))),
     };
     read_file(&path)
+}
+
+/// Gives the path of the part of a `file:` address after the scheme, as
+/// GLib does: `/path`, `///path` and `//localhost/path` are local, and the
+/// query and fragment are not part of the path. Returns `None` for another
+/// host, and an error for an escape that is not valid in a path.
+fn file_path(rest: &str) -> Option<Result<Vec<u8>, ()>> {
+    let path = match rest.strip_prefix("//") {
+        Some(after) => {
+            let slash = after.find('/')?;
+            let host = &after[..slash];
+            if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
+                return None;
+            }
+            &after[slash..]
+        }
+        None if rest.starts_with('/') => rest,
+        None => return None,
+    };
+    let path = &path[..path.find(['?', '#']).unwrap_or(path.len())];
+    Some(decode_path(path).ok_or(()))
+}
+
+/// Percent-decodes a path. Like GLib, it refuses an incomplete escape, and
+/// an escape that gives `/` or NUL.
+fn decode_path(path: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(path.len());
+    let mut bytes = path.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'%' {
+            out.push(b);
+            continue;
+        }
+        let hex = |b: Option<u8>| (b? as char).to_digit(16);
+        let byte = (hex(bytes.next())? * 16 + hex(bytes.next())?) as u8;
+        if byte == b'/' || byte == 0 {
+            return None;
+        }
+        out.push(byte);
+    }
+    Some(out)
 }
 
 fn read_file(path: &[u8]) -> Result<Option<Artwork>> {
@@ -543,6 +589,25 @@ mod tests {
 
         for url in ["file://server/cover.jpg", "https://example.com/a.jpg"] {
             assert_eq!(load(url).unwrap(), Some(Artwork::Url(url.to_owned())));
+        }
+    }
+
+    #[test]
+    fn file_addresses_follow_glib() {
+        let path = |rest: &str| file_path(rest).map(|r| r.map(|p| String::from_utf8(p).unwrap()));
+        assert_eq!(path("/tmp/a.jpg"), Some(Ok("/tmp/a.jpg".into())));
+        assert_eq!(
+            path("///tmp/a%20b.jpg?v=2"),
+            Some(Ok("/tmp/a b.jpg".into()))
+        );
+        assert_eq!(
+            path("//LocalHost/tmp/a.jpg#f"),
+            Some(Ok("/tmp/a.jpg".into()))
+        );
+        assert_eq!(path("//server/a.jpg"), None);
+        assert_eq!(path("a.jpg"), None);
+        for bad in ["/a%2Fb", "/a%00", "/a%4", "/a%zz"] {
+            assert_eq!(path(bad), Some(Err(())), "{bad}");
         }
     }
 

@@ -59,6 +59,22 @@ enum Cmd {
     },
 }
 
+/// Prints a line to stdout. Unlike `println!`, it returns an error, rather
+/// than a panic, when stdout is closed.
+macro_rules! out {
+    ($($arg:tt)*) => {
+        writeln!(std::io::stdout(), $($arg)*)
+    };
+}
+
+/// Prints a line to stderr. Unlike `eprintln!`, it does not panic when
+/// stderr is closed; the message is lost, as it would be anyway.
+macro_rules! warn {
+    ($($arg:tt)*) => {
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    };
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
@@ -72,21 +88,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("now: {err}");
+            warn!("now: {err}");
             ExitCode::FAILURE
         }
     }
 }
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-/// Prints a line to stdout. Unlike `println!`, it returns an error, rather
-/// than a panic, when stdout is closed.
-macro_rules! out {
-    ($($arg:tt)*) => {
-        writeln!(std::io::stdout(), $($arg)*)
-    };
-}
 
 fn run(cli: Cli) -> Result<()> {
     let client = client()?;
@@ -155,7 +163,9 @@ fn env_proxy() -> Option<nowplaying::Proxy> {
                 return None;
             }
             nowplaying::Proxy::new(url)
-                .inspect_err(|err| eprintln!("now: ignoring {name}: {err}"))
+                .inspect_err(|err| {
+                    warn!("now: ignoring {name}: {err}");
+                })
                 .ok()
         })?;
     let no_proxy = var("NO_PROXY").unwrap_or_default();
@@ -231,7 +241,7 @@ fn list(client: &Client, json: bool) -> Result<()> {
         .iter()
         .map(|p| {
             let status = p.status().unwrap_or_else(|err| {
-                eprintln!("now: {}: {err}", p.id());
+                warn!("now: {}: {err}", p.id());
                 Status::default()
             });
             (p, status, current.as_deref() == Some(p.id()))
