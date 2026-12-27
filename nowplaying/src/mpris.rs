@@ -165,10 +165,15 @@ impl Player {
             return Err(Error::Rejected("seek"));
         }
         let target = i64::try_from(position.as_micros()).unwrap_or(i64::MAX);
-        let (_, track) = props
+        let (metadata, track) = props
             .remove("Metadata")
             .map(parse_metadata)
             .unwrap_or_default();
+        // Past the end, SetPosition does nothing and Seek skips to the next
+        // track, so refuse it on both paths.
+        if metadata.duration.is_some_and(|length| position > length) {
+            return Err(Error::Rejected("seek"));
+        }
         match track {
             Some(track) => {
                 let track = ObjectPath::try_from(track.as_str())?;

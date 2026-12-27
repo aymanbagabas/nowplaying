@@ -62,7 +62,9 @@ Run the example with `cargo run -p nowplaying --example status`.
 - Players ignore commands that they do not support. The library checks the
   `Can*` properties first and returns `Error::Rejected`.
 - A seek uses `SetPosition`. When the player reports no track id, it uses a
-  relative `Seek` instead.
+  relative `Seek` instead. A seek past the end of the track returns
+  `Error::Rejected`, because there `SetPosition` does nothing and `Seek` skips
+  to the next track.
 - The library has no C dependency. To build a Linux binary on Windows, use the
   musl target with the bundled linker:
 
