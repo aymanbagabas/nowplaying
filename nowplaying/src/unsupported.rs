@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::{Command, Error, Result, Status};
+use crate::{Artwork, Command, Error, Result, Status};
 
 pub(crate) struct Client;
 
@@ -30,6 +30,10 @@ impl Player {
     }
 
     pub fn status(&self) -> Result<Status> {
+        Err(Error::UnsupportedPlatform)
+    }
+
+    pub fn artwork(&self) -> Result<Option<Artwork>> {
         Err(Error::UnsupportedPlatform)
     }
 

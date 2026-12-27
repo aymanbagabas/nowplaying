@@ -6,9 +6,12 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as WinStatus,
 };
+use windows::Storage::Streams::DataReader;
 use windows::core::HSTRING;
 
-use crate::{Capabilities, Command, Error, Metadata, PlaybackStatus, Result, Status};
+use crate::{
+    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Result, Status,
+};
 
 /// WinRT time values count 100 ns ticks.
 const TICKS_PER_SECOND: i64 = 10_000_000;
@@ -168,6 +171,7 @@ impl Player {
             album_artist: non_empty(props.AlbumArtist()?),
             track_number: u32::try_from(props.TrackNumber()?).ok().filter(|&n| n > 0),
             duration: timeline.duration(),
+            art_url: None,
         };
 
         Ok(Status {
@@ -188,6 +192,30 @@ impl Player {
                 seek: controls.IsPlaybackPositionEnabled()?,
             },
         })
+    }
+
+    /// Windows gives the thumbnail as a stream with its content type.
+    pub fn artwork(&self) -> Result<Option<Artwork>> {
+        let props = self.session.TryGetMediaPropertiesAsync()?.join()?;
+        let Some(thumbnail) = optional(props.Thumbnail())? else {
+            return Ok(None);
+        };
+        let stream = thumbnail.OpenReadAsync()?.join()?;
+        let size = stream.Size()?;
+        if size == 0 {
+            return Ok(None);
+        }
+        if size > MAX_ARTWORK {
+            return Err(Error::Artwork(
+                format!("the thumbnail is too large ({size} bytes)").into(),
+            ));
+        }
+        let reader = DataReader::CreateDataReader(&stream)?;
+        let loaded = reader.LoadAsync(size as u32)?.join()?;
+        let mut data = vec![0; loaded as usize];
+        reader.ReadBytes(&mut data)?;
+        let declared = stream.ContentType()?.to_string_lossy();
+        Ok(Some(Artwork::bytes(data, Some(&declared))))
     }
 
     pub fn command(&self, command: Command) -> Result<()> {

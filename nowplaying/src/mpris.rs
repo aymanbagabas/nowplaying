@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use zbus::{Connection, ObjectPath, OwnedVariant, Variant};
 
-use crate::{Capabilities, Command, Error, Metadata, PlaybackStatus, Result, Status};
+use crate::{
+    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Result, Status,
+};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
@@ -126,10 +128,11 @@ impl Player {
             .get("PlaybackStatus")
             .and_then(|v| String::try_from(&**v).ok())
             .map_or(PlaybackStatus::Unknown, |s| parse_status(&s));
-        let (metadata, _) = props
+        let metadata = props
             .remove("Metadata")
             .map(parse_metadata)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .metadata;
         let position = props.get("Position").and_then(|v| micros(v));
         Ok(Status {
             playback,
@@ -165,7 +168,9 @@ impl Player {
             return Err(Error::Rejected("seek"));
         }
         let target = i64::try_from(position.as_micros()).unwrap_or(i64::MAX);
-        let (metadata, track) = props
+        let Parsed {
+            metadata, track, ..
+        } = props
             .remove("Metadata")
             .map(parse_metadata)
             .unwrap_or_default();
@@ -188,6 +193,13 @@ impl Player {
                     .ok_or(Error::Rejected("seek"))?;
                 self.call("Seek", &(target.saturating_sub(now),))
             }
+        }
+    }
+
+    pub fn artwork(&self) -> Result<Option<Artwork>> {
+        match parse_metadata(self.property("Metadata")?).art {
+            Some(url) => load(&url),
+            None => Ok(None),
         }
     }
 
@@ -246,12 +258,21 @@ fn parse_status(status: &str) -> PlaybackStatus {
     }
 }
 
-/// Reads the `Metadata` map, and returns it with the track id.
+#[derive(Default)]
+struct Parsed {
+    metadata: Metadata,
+    /// The track id, when it is a valid object path and not `NoTrack`.
+    track: Option<String>,
+    /// `mpris:artUrl`, with `data:` addresses that `metadata` leaves out.
+    art: Option<String>,
+}
+
+/// Reads the `Metadata` map.
 ///
 /// Players do not all follow the types of the specification, so this also
 /// takes a single string where a list of strings belongs, and any integer or
 /// a double where a 64-bit integer belongs.
-fn parse_metadata(value: OwnedVariant) -> (Metadata, Option<String>) {
+fn parse_metadata(value: OwnedVariant) -> Parsed {
     let Ok(map) = HashMap::<String, OwnedVariant>::try_from(value) else {
         return Default::default();
     };
@@ -278,6 +299,7 @@ fn parse_metadata(value: OwnedVariant) -> (Metadata, Option<String>) {
         Variant::Str(_) => String::try_from(unwrap(v)).ok(),
         _ => None,
     });
+    let art = text("mpris:artUrl").map(|s| s.trim().to_owned());
     let metadata = Metadata {
         title: text("xesam:title"),
         artist: list("xesam:artist"),
@@ -294,9 +316,106 @@ fn parse_metadata(value: OwnedVariant) -> (Metadata, Option<String>) {
             .and_then(|v| number(v))
             .filter(|&n| n > 0 && n < i64::MAX)
             .map(|n| Duration::from_micros(n as u64)),
+        art_url: art
+            .clone()
+            .filter(|url| strip_prefix(url, "data:").is_none()),
     };
     let track = track.filter(|t| t != NO_TRACK && ObjectPath::try_from(t.as_str()).is_ok());
-    (metadata, track)
+    Parsed {
+        metadata,
+        track,
+        art,
+    }
+}
+
+/// Strips `prefix` from `s`, ignoring ASCII case.
+fn strip_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &s[prefix.len()..])
+}
+
+/// Reads local artwork: a `file://` address, a plain path, or a `data:`
+/// address. Other addresses, such as web ones, are returned as they are.
+fn load(url: &str) -> Result<Option<Artwork>> {
+    if let Some(rest) = strip_prefix(url, "data:") {
+        return data_url(rest).map(Some);
+    }
+    let path = match strip_prefix(url, "file://") {
+        // Only a local host is valid: `file:///path` or `file://localhost/path`.
+        Some(rest) if rest.starts_with('/') => rest,
+        Some(rest) if strip_prefix(rest, "localhost/").is_some() => &rest[9..],
+        Some(_) => return Ok(Some(Artwork::Url(url.to_owned()))),
+        None if url.starts_with('/') => url,
+        None => return Ok(Some(Artwork::Url(url.to_owned()))),
+    };
+    read_file(&percent_decode(path))
+}
+
+fn read_file(path: &[u8]) -> Result<Option<Artwork>> {
+    use std::io::Read;
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
+    let failed = |err: std::io::Error| Error::Artwork(format!("{}: {err}", path.display()).into());
+    let file = std::fs::File::open(path).map_err(failed)?;
+    let mut data = Vec::new();
+    file.take(MAX_ARTWORK + 1)
+        .read_to_end(&mut data)
+        .map_err(failed)?;
+    if data.len() as u64 > MAX_ARTWORK {
+        return Err(Error::Artwork(
+            format!("{}: the file is too large", path.display()).into(),
+        ));
+    }
+    Ok((!data.is_empty()).then(|| Artwork::bytes(data, None)))
+}
+
+/// Decodes the part of a `data:` address after the scheme:
+/// `[type][;base64],payload`.
+fn data_url(rest: &str) -> Result<Artwork> {
+    use base64::Engine;
+    use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+
+    let invalid = || Error::Artwork("invalid data: address".into());
+    let (header, payload) = rest.split_once(',').ok_or_else(invalid)?;
+    let mut params = header.split(';').map(str::trim);
+    let declared = params.next().filter(|m| m.contains('/'));
+    let payload = percent_decode(payload);
+    let data = if params.any(|p| p.eq_ignore_ascii_case("base64")) {
+        let engine = GeneralPurpose::new(
+            &base64::alphabet::STANDARD,
+            GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+        );
+        let text: Vec<u8> = payload
+            .into_iter()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect();
+        engine.decode(text).map_err(|_| invalid())?
+    } else {
+        payload
+    };
+    Ok(Artwork::bytes(data, declared))
+}
+
+fn percent_decode(s: &str) -> Vec<u8> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
 }
 
 fn unwrap<'a>(value: &'a Variant<'a>) -> &'a Variant<'a> {
@@ -340,7 +459,7 @@ mod tests {
     fn length(value: Variant<'static>) -> Option<Duration> {
         let map = HashMap::from([("mpris:length".to_owned(), value)]);
         parse_metadata(OwnedVariant::try_from(Variant::from(map)).unwrap())
-            .0
+            .metadata
             .duration
     }
 
@@ -352,5 +471,63 @@ mod tests {
         );
         assert_eq!(length(Variant::from(i64::MAX)), None);
         assert_eq!(length(Variant::from(0i64)), None);
+    }
+
+    fn bytes(artwork: Option<Artwork>) -> (Option<String>, Vec<u8>) {
+        match artwork {
+            Some(Artwork::Bytes { mime, data }) => (mime, data),
+            other => panic!("not bytes: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn load_decodes_data_addresses() {
+        let png = "data:image/png;base64,iVBORw0KGgo";
+        assert_eq!(bytes(load(png).unwrap()).0.as_deref(), Some("image/png"));
+        // Unpadded, wrapped and percent-encoded base64 also work.
+        assert_eq!(bytes(load("DATA:;BASE64,aGk%3D\n").unwrap()).1, b"hi");
+        assert_eq!(bytes(load("data:,a%20b").unwrap()).1, b"a b");
+        assert!(load("data:image/png;base64,!!").is_err());
+        assert!(load("data:no-comma").is_err());
+    }
+
+    #[test]
+    fn load_reads_local_files_only() {
+        let dir = std::env::temp_dir().join(format!("nowplaying test {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("cover.jpg");
+        std::fs::write(&file, [0xFF, 0xD8, 0xFF, 0xE0]).unwrap();
+        let path = file.to_str().unwrap();
+        let encoded = path.replace(' ', "%20");
+        for url in [
+            format!("file://{encoded}"),
+            format!("FILE://localhost{encoded}"),
+            path.to_owned(),
+        ] {
+            let (mime, data) = bytes(load(&url).unwrap());
+            assert_eq!(mime.as_deref(), Some("image/jpeg"), "{url}");
+            assert_eq!(data.len(), 4);
+        }
+        std::fs::write(&file, []).unwrap();
+        assert_eq!(load(path).unwrap(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(load(path), Err(Error::Artwork(_))));
+
+        for url in ["file://server/cover.jpg", "https://example.com/a.jpg"] {
+            assert_eq!(load(url).unwrap(), Some(Artwork::Url(url.to_owned())));
+        }
+    }
+
+    #[test]
+    fn art_url_leaves_out_data_addresses() {
+        let art = |url: &str| {
+            let map = HashMap::from([("mpris:artUrl".to_owned(), Variant::from(url.to_owned()))]);
+            let parsed = parse_metadata(OwnedVariant::try_from(Variant::from(map)).unwrap());
+            (parsed.metadata.art_url, parsed.art)
+        };
+        let web = "https://i.scdn.co/image/1".to_owned();
+        assert_eq!(art(&web), (Some(web.clone()), Some(web)));
+        let data = "data:image/png;base64,AAAA".to_owned();
+        assert_eq!(art(&data), (None, Some(data)));
     }
 }

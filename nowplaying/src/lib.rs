@@ -10,6 +10,20 @@
 //! # Ok::<(), nowplaying::Error>(())
 //! ```
 
+// Without a backend, the shared code that backends call is unused.
+#![cfg_attr(
+    not(any(
+        windows,
+        feature = "http",
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    )),
+    allow(dead_code)
+)]
+
 use std::fmt;
 use std::time::Duration;
 
@@ -40,28 +54,42 @@ mod platform;
 #[path = "unsupported.rs"]
 mod platform;
 
+#[cfg(feature = "http")]
+mod http;
+#[cfg(feature = "http")]
+pub use http::Proxy;
+
+/// The largest artwork that the library reads, in bytes.
+const MAX_ARTWORK: u64 = 32 << 20;
+
 /// A connection to the media player service of the operating system.
 pub struct Client {
     inner: platform::Client,
+    #[cfg(feature = "http")]
+    http: http::Agent,
 }
 
 impl Client {
+    /// Connects with the default settings. With the `http` feature, artwork
+    /// downloads connect directly, without a proxy.
     pub fn new() -> Result<Self> {
-        Ok(Self {
-            inner: platform::Client::new()?,
-        })
+        Self::builder().build()
+    }
+
+    pub fn builder() -> ClientBuilder {
+        ClientBuilder::default()
     }
 
     /// Returns all players that the operating system reports.
     pub fn players(&self) -> Result<Vec<Player>> {
-        Ok(wrap(self.inner.players()?).collect())
+        Ok(self.wrap(self.inner.players()?).collect())
     }
 
     /// Returns the player that the operating system selects as current.
     pub fn current(&self) -> Result<Option<Player>> {
         let sessions = self.inner.players()?;
         let current = self.inner.current(&sessions)?;
-        Ok(current.and_then(|i| wrap(sessions).nth(i)))
+        Ok(current.and_then(|i| self.wrap(sessions).nth(i)))
     }
 
     /// Finds a player by its identifier.
@@ -74,14 +102,40 @@ impl Client {
         let index = find_index(&ids, query)?;
         Ok(players.swap_remove(index))
     }
+
+    fn wrap(&self, sessions: Vec<platform::Player>) -> impl Iterator<Item = Player> + use<'_> {
+        let ids = unique_ids(sessions.iter().map(platform::Player::app));
+        sessions.into_iter().zip(ids).map(|(inner, id)| Player {
+            inner,
+            id,
+            #[cfg(feature = "http")]
+            http: self.http.clone(),
+        })
+    }
 }
 
-fn wrap(sessions: Vec<platform::Player>) -> impl Iterator<Item = Player> {
-    let ids = unique_ids(sessions.iter().map(platform::Player::app));
-    sessions
-        .into_iter()
-        .zip(ids)
-        .map(|(inner, id)| Player { inner, id })
+/// Settings for a [`Client`].
+#[derive(Debug, Clone, Default)]
+pub struct ClientBuilder {
+    #[cfg(feature = "http")]
+    proxy: Option<Proxy>,
+}
+
+impl ClientBuilder {
+    /// Sends artwork downloads through `proxy`.
+    #[cfg(feature = "http")]
+    pub fn proxy(mut self, proxy: Proxy) -> Self {
+        self.proxy = Some(proxy);
+        self
+    }
+
+    pub fn build(self) -> Result<Client> {
+        Ok(Client {
+            inner: platform::Client::new()?,
+            #[cfg(feature = "http")]
+            http: http::Agent::new(self.proxy.as_ref())?,
+        })
+    }
 }
 
 /// One app can have several sessions, so later sessions of an app get a
@@ -122,6 +176,8 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 pub struct Player {
     inner: platform::Player,
     id: String,
+    #[cfg(feature = "http")]
+    http: http::Agent,
 }
 
 impl Player {
@@ -144,6 +200,24 @@ impl Player {
     /// Reads the current state of the player.
     pub fn status(&self) -> Result<Status> {
         self.inner.status()
+    }
+
+    /// Reads the artwork of the current track, or `None` when the player
+    /// gives none.
+    ///
+    /// Some players give only a web address. With the `http` feature, this
+    /// downloads it and returns [`Artwork::Bytes`]; without the feature, it
+    /// returns [`Artwork::Url`]. Just after a track change, some players
+    /// still give no artwork or the artwork of the previous track.
+    pub fn artwork(&self) -> Result<Option<Artwork>> {
+        let artwork = self.inner.artwork()?;
+        #[cfg(feature = "http")]
+        if let Some(Artwork::Url(url)) = &artwork
+            && http::is_web(url)
+        {
+            return self.http.download(url).map(Some);
+        }
+        Ok(artwork)
     }
 
     pub fn play(&self) -> Result<()> {
@@ -177,19 +251,6 @@ impl Player {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(any(
-        windows,
-        any(
-            target_os = "linux",
-            target_os = "freebsd",
-            target_os = "openbsd",
-            target_os = "netbsd",
-            target_os = "dragonfly"
-        )
-    )),
-    allow(dead_code)
-)]
 pub(crate) enum Command {
     Play,
     Pause,
@@ -200,19 +261,6 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    #[cfg_attr(
-        not(any(
-            windows,
-            any(
-                target_os = "linux",
-                target_os = "freebsd",
-                target_os = "openbsd",
-                target_os = "netbsd",
-                target_os = "dragonfly"
-            )
-        )),
-        allow(dead_code)
-    )]
     fn name(self) -> &'static str {
         match self {
             Command::Play => "play",
@@ -263,6 +311,60 @@ pub struct Metadata {
     pub album_artist: Option<String>,
     pub track_number: Option<u32>,
     pub duration: Option<Duration>,
+    /// The address of the artwork, when the player gives one. Only MPRIS
+    /// players give it; `data:` addresses are left out because of their
+    /// size. Use [`Player::artwork`] to read the image.
+    pub art_url: Option<String>,
+}
+
+/// The artwork of a track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Artwork {
+    /// The image data. `mime` is the image type, such as `image/png`, when
+    /// it is known.
+    Bytes { mime: Option<String>, data: Vec<u8> },
+    /// An address that the library cannot read without the `http` feature,
+    /// or that has a scheme that it does not know.
+    Url(String),
+}
+
+impl Artwork {
+    /// Makes image bytes. The type that the data shows wins over the type
+    /// that the source declares, because sources often declare none or a
+    /// wrong one.
+    pub(crate) fn bytes(data: Vec<u8>, declared: Option<&str>) -> Self {
+        let declared = declared
+            .map(|m| m.split(';').next().unwrap_or("").trim())
+            .filter(|m| !m.is_empty());
+        let mime = sniff(&data).or(declared).map(str::to_owned);
+        Artwork::Bytes { mime, data }
+    }
+}
+
+fn sniff(data: &[u8]) -> Option<&'static str> {
+    match data {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("image/webp"),
+        [b'B', b'M', ..] => Some("image/bmp"),
+        _ => None,
+    }
 }
 
 /// The commands that the player accepts now.
@@ -292,6 +394,10 @@ pub enum Error {
     UnsupportedPlatform,
     /// The operating system API failed.
     Platform(Box<dyn std::error::Error + Send + Sync>),
+    /// The artwork could not be read or downloaded.
+    Artwork(Box<dyn std::error::Error + Send + Sync>),
+    /// The proxy address is not valid.
+    InvalidProxy(String),
 }
 
 impl fmt::Display for Error {
@@ -308,6 +414,8 @@ impl fmt::Display for Error {
             Error::Rejected(command) => write!(f, "the player rejected the {command} command"),
             Error::UnsupportedPlatform => f.write_str("this operating system is not supported yet"),
             Error::Platform(err) => err.fmt(f),
+            Error::Artwork(err) => write!(f, "cannot read the artwork: {err}"),
+            Error::InvalidProxy(err) => write!(f, "invalid proxy address: {err}"),
         }
     }
 }
@@ -315,7 +423,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Error::Platform(err) => Some(err.as_ref()),
+            Error::Platform(err) | Error::Artwork(err) => Some(err.as_ref()),
             _ => None,
         }
     }
@@ -331,6 +439,24 @@ mod tests {
         "chrome",
         "chromium",
     ];
+
+    #[test]
+    fn artwork_type_comes_from_the_data_first() {
+        let png = vec![0x89, b'P', b'N', b'G', 0x0D];
+        let mime = |artwork| match artwork {
+            Artwork::Bytes { mime, .. } => mime,
+            Artwork::Url(_) => unreachable!(),
+        };
+        assert_eq!(
+            mime(Artwork::bytes(png.clone(), Some("image/jpeg"))).as_deref(),
+            Some("image/png")
+        );
+        assert_eq!(
+            mime(Artwork::bytes(vec![1, 2], Some(" image/avif; q=1 "))).as_deref(),
+            Some("image/avif")
+        );
+        assert_eq!(mime(Artwork::bytes(vec![1, 2], Some(""))), None);
+    }
 
     #[test]
     fn unique_ids_number_repeated_apps() {

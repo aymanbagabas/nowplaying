@@ -1,8 +1,10 @@
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use nowplaying::{Client, Player, Status};
+use nowplaying::{Artwork, Client, Player, Status};
 use serde::Serialize;
 
 /// Read and control the media player that is playing now.
@@ -45,6 +47,15 @@ enum Cmd {
         #[arg(allow_hyphen_values = true)]
         position: Seek,
     },
+    /// Write the artwork image of the track to a file or a pipe.
+    ///
+    /// On a terminal, it prints the address of artwork that it cannot read,
+    /// and it refuses to write image data unless `-o -` is given.
+    Artwork {
+        /// The file to write, or `-` for stdout.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -61,7 +72,7 @@ fn main() -> ExitCode {
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn run(cli: Cli) -> Result<()> {
-    let client = Client::new()?;
+    let client = client()?;
     let command = cli.command.unwrap_or(Cmd::Status);
     if let Cmd::List = command {
         return list(&client, cli.json);
@@ -93,6 +104,69 @@ fn run(cli: Cli) -> Result<()> {
             };
             player.set_position(target)?;
         }
+        Cmd::Artwork { output } => artwork(&player, output.as_deref())?,
+    }
+    Ok(())
+}
+
+fn client() -> Result<Client> {
+    #[allow(unused_mut)]
+    let mut builder = Client::builder();
+    #[cfg(feature = "http")]
+    if let Some(proxy) = env_proxy() {
+        builder = builder.proxy(proxy);
+    }
+    Ok(builder.build()?)
+}
+
+/// Reads the proxy from the environment. A bad address only gives a
+/// warning, because most commands never use the proxy.
+#[cfg(feature = "http")]
+fn env_proxy() -> Option<nowplaying::Proxy> {
+    // Read one name of each pair, because names ignore case on Windows.
+    let var = |upper: &str| {
+        std::env::var(upper)
+            .or_else(|_| std::env::var(upper.to_lowercase()))
+            .ok()
+    };
+    let mut proxy = ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"]
+        .into_iter()
+        .find_map(|name| {
+            let url = var(name)?;
+            let url = url.trim();
+            if url.is_empty() {
+                return None;
+            }
+            nowplaying::Proxy::new(url)
+                .inspect_err(|err| eprintln!("now: ignoring {name}: {err}"))
+                .ok()
+        })?;
+    let no_proxy = var("NO_PROXY").unwrap_or_default();
+    for pattern in no_proxy.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        proxy = proxy.no_proxy(pattern);
+    }
+    Some(proxy)
+}
+
+fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
+    let artwork = player.artwork()?.ok_or("the player has no artwork")?;
+    let to_stdout = output.is_none_or(|path| path == Path::new("-"));
+    match artwork {
+        Artwork::Url(url) if output.is_none() => println!("{url}"),
+        Artwork::Url(url) => Err(format!("the artwork is only available as a URL: {url}"))?,
+        Artwork::Bytes { .. } if output.is_none() && std::io::stdout().is_terminal() => {
+            Err("refusing to write image data to a terminal; use -o FILE or -o -")?
+        }
+        Artwork::Bytes { data, .. } if to_stdout => {
+            let mut out = std::io::stdout().lock();
+            out.write_all(&data)?;
+            out.flush()?;
+        }
+        Artwork::Bytes { data, .. } => {
+            let path = output.expect("checked above");
+            std::fs::write(path, data).map_err(|err| format!("{}: {err}", path.display()))?;
+        }
+        _ => Err("unknown artwork kind")?,
     }
     Ok(())
 }
@@ -123,6 +197,9 @@ fn status(player: &Player, json: bool) -> Result<()> {
         }
     }
     println!("{state}  ({})", player.id());
+    if let Some(url) = &meta.art_url {
+        println!("art: {url}");
+    }
     Ok(())
 }
 
@@ -185,6 +262,7 @@ struct JsonStatus<'a> {
     position: Option<f64>,
     /// Seconds.
     duration: Option<f64>,
+    art_url: Option<&'a str>,
     capabilities: JsonCapabilities,
 }
 
@@ -215,6 +293,7 @@ impl<'a> JsonStatus<'a> {
             track_number: meta.track_number,
             position: status.position.map(|d| d.as_secs_f64()),
             duration: meta.duration.map(|d| d.as_secs_f64()),
+            art_url: meta.art_url.as_deref(),
             capabilities: JsonCapabilities {
                 play: caps.play,
                 pause: caps.pause,

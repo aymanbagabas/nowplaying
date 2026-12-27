@@ -25,10 +25,22 @@ now play | pause | toggle | stop | next | prev
 now seek 1:30        go to 1:30
 now seek +10         go 10 seconds forward (-10 goes back)
 now -p spotify next  use the player whose id contains "spotify"
+now artwork -o cover.jpg   save the artwork of the track
+now artwork > cover.jpg    the same, through a pipe
 ```
 
 Without `--player`, `now` uses the current player (see the platform notes).
 Positions and durations in the JSON output are in seconds.
+
+`now artwork` writes the image to the file of `-o`, or to stdout when stdout
+is not a terminal. On a terminal, it refuses to write image data unless you
+give `-o -`. When the player gives an address that `now` cannot read, it
+prints the address, or fails when you give `-o`.
+
+`now` downloads artwork that a player gives as a web address. It sends the
+download through the proxy in `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY` (the
+first one that is set), and connects directly to the hosts in `NO_PROXY`. When
+an address is not valid, `now` prints a warning and tries the next variable.
 
 ## Library
 
@@ -42,6 +54,29 @@ if let Some(player) = client.current()? {
 ```
 
 Run the example with `cargo run -p nowplaying --example status`.
+
+### Artwork
+
+`Player::artwork` returns `Artwork::Bytes` with the image data and its type,
+or `Artwork::Url` with an address that the library cannot read. Windows gives
+the image data. MPRIS players give an address: the library reads `file://`
+and `data:` addresses, and `Metadata::art_url` shows the address.
+
+Turn on the `http` feature to download web addresses. The client connects
+directly unless you give it a proxy; the library never reads proxy settings
+from the environment:
+
+```rust
+let proxy = nowplaying::Proxy::new("socks5://127.0.0.1:1080")?.no_proxy("localhost");
+let client = nowplaying::Client::builder().proxy(proxy).build()?;
+```
+
+The proxy can be `http`, `https`, `socks4`, `socks4a` or `socks5`. Downloads
+use the certificates of the system. See
+`cargo run -p nowplaying --features http --example artwork -- cover.jpg`.
+
+Just after a track change, some players still give no artwork or the artwork
+of the previous track, because they load the image after the title.
 
 ## Windows notes
 
@@ -65,10 +100,11 @@ Run the example with `cargo run -p nowplaying --example status`.
   relative `Seek` instead. A seek past the end of the track returns
   `Error::Rejected`, because there `SetPosition` does nothing and `Seek` skips
   to the next track.
-- The library has no C dependency. To build a Linux binary on Windows, use the
-  musl target with the bundled linker:
+- Without the `http` feature, the library has no C dependency. To build a
+  Linux binary on Windows, use the musl target with the bundled linker, and
+  leave out the TLS code of the `http` feature, which needs a C compiler:
 
   ```sh
   rustup target add x86_64-unknown-linux-musl
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --target x86_64-unknown-linux-musl
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --target x86_64-unknown-linux-musl --no-default-features
   ```
