@@ -1,0 +1,20 @@
+[package]
+name = "nowplaying-cli"
+version = "0.1.0"
+edition = "2024"
+description = "Read and control the media player that is playing now"
+
+[[bin]]
+name = "now"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+nowplaying = { version = "0.1.0", path = "../nowplaying", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[features]
+default = ["http"]
+# Download artwork from the web, through the proxy settings.
+http = ["nowplaying/http"]
