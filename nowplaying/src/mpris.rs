@@ -288,10 +288,12 @@ fn parse_metadata(value: OwnedVariant) -> (Metadata, Option<String>) {
             .and_then(|v| number(v))
             .and_then(|n| u32::try_from(n).ok())
             .filter(|&n| n > 0),
+        // Chromium reports a live stream with the largest i64 as its length.
         duration: map
             .get("mpris:length")
-            .and_then(|v| micros(v))
-            .filter(|d| !d.is_zero()),
+            .and_then(|v| number(v))
+            .filter(|&n| n > 0 && n < i64::MAX)
+            .map(|n| Duration::from_micros(n as u64)),
     };
     let track = track.filter(|t| t != NO_TRACK && ObjectPath::try_from(t.as_str()).is_ok());
     (metadata, track)
@@ -333,5 +335,22 @@ mod tests {
         assert_eq!(choose(&[Stopped, Unknown, Paused]), Some(2));
         assert_eq!(choose(&[Stopped, Unknown]), Some(0));
         assert_eq!(choose(&[]), None);
+    }
+
+    fn length(value: Variant<'static>) -> Option<Duration> {
+        let map = HashMap::from([("mpris:length".to_owned(), value)]);
+        parse_metadata(OwnedVariant::try_from(Variant::from(map)).unwrap())
+            .0
+            .duration
+    }
+
+    #[test]
+    fn live_stream_has_no_length() {
+        assert_eq!(
+            length(Variant::from(180_000_000i64)),
+            Some(Duration::from_secs(180))
+        );
+        assert_eq!(length(Variant::from(i64::MAX)), None);
+        assert_eq!(length(Variant::from(0i64)), None);
     }
 }
