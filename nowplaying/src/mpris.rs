@@ -175,9 +175,12 @@ impl Player {
                 self.call("SetPosition", &(track, target))
             }
             // Without a track id, SetPosition cannot be used, so move by the
-            // difference from the current position.
+            // difference from the current position, which must be known.
             None => {
-                let now = props.get("Position").and_then(|v| number(v)).unwrap_or(0);
+                let now = props
+                    .get("Position")
+                    .and_then(|v| number(v))
+                    .ok_or(Error::Rejected("seek"))?;
                 self.call("Seek", &(target.saturating_sub(now),))
             }
         }
