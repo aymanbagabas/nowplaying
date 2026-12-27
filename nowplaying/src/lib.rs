@@ -3,7 +3,7 @@
 //! On macOS, the library sees and controls only the now playing app.
 //!
 //! The `http` feature downloads artwork that MPRIS players give as a web
-//! address, and adds [`Proxy`] and [`ClientBuilder::proxy`]. It is off by
+//! address, and adds `Proxy` and `ClientBuilder::proxy`. It is off by
 //! default.
 //!
 //! ```no_run
