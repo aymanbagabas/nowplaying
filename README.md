@@ -64,8 +64,9 @@ Run the example with `cargo run -p nowplaying --example status`.
 or `Artwork::Url` with an address that the library cannot read. Windows and
 macOS give the image data. MPRIS players give an address: the library reads
 local files and `data:` addresses. A local file is an absolute path, or a
-`file://` address with no host or with `localhost`. `Metadata::art_url` shows
-the address, but not a `data:` address.
+`file:` address with no host (`file:/path` or `file:///path`) or with
+`localhost`. `Metadata::art_url` shows the address, but not a `data:`
+address.
 
 Turn on the `http` feature to download web addresses. Only MPRIS players give
 them, so on Windows and macOS the feature adds no dependencies, and the proxy
@@ -79,7 +80,9 @@ let proxy = nowplaying::Proxy::new("socks5://127.0.0.1:1080")?
 let client = nowplaying::Client::builder().proxy(proxy).build()?;
 ```
 
-The proxy can be `http`, `https`, `socks4`, `socks4a` or `socks5`.
+The proxy can be `http` (the default), `https`, `socks4`, `socks4a`, `socks5`,
+`socks` (the same as `socks5`) or `socks5h`. With `socks5h`, the proxy finds
+the IP address of the host.
 `Proxy::no_proxy` follows the `NO_PROXY` rules of curl. Downloads use the
 certificates of the system, follow up to 10 redirects, and must return an
 image. See

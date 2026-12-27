@@ -2,6 +2,10 @@
 //!
 //! On macOS, the library sees and controls only the now playing app.
 //!
+//! The `http` feature downloads artwork that MPRIS players give as a web
+//! address, and adds [`Proxy`] and [`ClientBuilder::proxy`]. It is off by
+//! default.
+//!
 //! ```no_run
 //! let client = nowplaying::Client::new()?;
 //! if let Some(player) = client.current()? {
@@ -12,6 +16,7 @@
 //! # Ok::<(), nowplaying::Error>(())
 //! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 // Without a backend, the shared code that backends call is unused.
 #![cfg_attr(not(any(windows, mpris, target_os = "macos")), allow(dead_code))]
 
@@ -40,6 +45,7 @@ mod http;
 #[cfg(feature = "http")]
 mod proxy;
 #[cfg(feature = "http")]
+#[cfg_attr(docsrs, doc(cfg(feature = "http")))]
 pub use proxy::Proxy;
 /// The largest artwork that the library reads, in bytes.
 const MAX_ARTWORK: u64 = 32 << 20;
@@ -58,6 +64,7 @@ impl Client {
         Self::builder().build()
     }
 
+    /// Starts a [`ClientBuilder`] to connect with other settings.
     pub fn builder() -> ClientBuilder {
         ClientBuilder::default()
     }
@@ -109,13 +116,15 @@ pub struct ClientBuilder {
 impl ClientBuilder {
     /// Sends artwork downloads through `proxy`. Only MPRIS players give
     /// artwork as a web address, so on Windows and macOS the proxy has no
-    /// effect.
+    /// effect. Needs the `http` feature.
     #[cfg(feature = "http")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http")))]
     pub fn proxy(mut self, proxy: Proxy) -> Self {
         self.proxy = Some(proxy);
         self
     }
 
+    /// Connects to the media player service of the operating system.
     pub fn build(self) -> Result<Client> {
         #[cfg(all(feature = "http", not(mpris)))]
         let _ = self.proxy;
@@ -221,26 +230,34 @@ impl Player {
         Ok(artwork)
     }
 
+    /// Starts playback. The command methods return [`Error::Rejected`] when
+    /// the player does not accept the command. [`Status::capabilities`]
+    /// tells which commands the player accepts now.
     pub fn play(&self) -> Result<()> {
         self.inner.command(Command::Play)
     }
 
+    /// Pauses playback.
     pub fn pause(&self) -> Result<()> {
         self.inner.command(Command::Pause)
     }
 
+    /// Pauses playback when the player plays, else starts it.
     pub fn toggle(&self) -> Result<()> {
         self.inner.command(Command::Toggle)
     }
 
+    /// Stops playback.
     pub fn stop(&self) -> Result<()> {
         self.inner.command(Command::Stop)
     }
 
+    /// Goes to the next track.
     pub fn next(&self) -> Result<()> {
         self.inner.command(Command::Next)
     }
 
+    /// Goes to the previous track.
     pub fn previous(&self) -> Result<()> {
         self.inner.command(Command::Previous)
     }
@@ -277,19 +294,24 @@ impl Command {
 /// A snapshot of the state of a player.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Status {
+    /// Whether the player plays.
     pub playback: PlaybackStatus,
+    /// The current track.
     pub metadata: Metadata,
     /// The playback position, estimated to the time of the read.
     pub position: Option<Duration>,
+    /// The commands that the player accepts now.
     pub capabilities: Capabilities,
 }
 
+/// Whether a player plays.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlaybackStatus {
     Playing,
     Paused,
     /// macOS never reports this state. A stopped app shows as paused.
     Stopped,
+    /// The player gave no state.
     #[default]
     Unknown,
 }
@@ -305,13 +327,19 @@ impl fmt::Display for PlaybackStatus {
     }
 }
 
+/// The track that a player has now. A field is `None` when the player does
+/// not give it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Metadata {
     pub title: Option<String>,
+    /// The artist. MPRIS players can give several, which the library joins
+    /// with `, `.
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// macOS never gives this field.
     pub album_artist: Option<String>,
     pub track_number: Option<u32>,
+    /// The length of the track. A live stream has none.
     pub duration: Option<Duration>,
     /// The address of the artwork, when the player gives one. Only MPRIS
     /// players give it; `data:` addresses are left out because of their
@@ -382,8 +410,10 @@ pub struct Capabilities {
     pub seek: bool,
 }
 
+/// The result type of the library.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// The errors of the library.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {

@@ -24,6 +24,10 @@ serde_json = "1.0.157"
 # Download artwork that a player gives only as a web address.
 http = ["dep:ureq", "dep:url"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [[example]]
 name = "artwork"
 required-features = ["http"]
