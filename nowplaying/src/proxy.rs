@@ -81,15 +81,18 @@ impl fmt::Debug for Proxy {
     }
 }
 
-/// Replaces the password in `scheme://user:password@host` with `***`.
+/// Replaces the password in `scheme://user:password@host` with `***`. The
+/// password can hold an unencoded `/` or `@`, so the user part runs to the
+/// last `@`; a path with an `@` only hides more of the address.
 fn redact(url: &str) -> String {
     let start = url.find("://").map_or(0, |i| i + 3);
-    let end = url[start..].find('/').map_or(url.len(), |i| start + i);
-    match url[start..end].rfind('@') {
+    match url[start..].rfind('@') {
         Some(at) => {
             let userinfo = &url[start..start + at];
-            let user = userinfo.split(':').next().unwrap_or("");
-            let password = if userinfo.contains(':') { ":***" } else { "" };
+            let (user, password) = match userinfo.split_once(':') {
+                Some((user, _)) => (user, ":***"),
+                None => (userinfo, ""),
+            };
             format!("{}{user}{password}{}", &url[..start], &url[start + at..])
         }
         None => url.to_owned(),
@@ -242,7 +245,8 @@ mod tests {
             let shown = format!("{:?}", Proxy::new(url).unwrap());
             assert!(!shown.contains("secret"), "{shown}");
         }
-        assert_eq!(redact("http://user:pw@h:1/x@y"), "http://user:***@h:1/x@y");
+        assert_eq!(redact("http://user:pa/ss@h:1"), "http://user:***@h:1");
+        assert_eq!(redact("user:pw@h:1"), "user:***@h:1");
         assert_eq!(redact("h:1"), "h:1");
     }
 }

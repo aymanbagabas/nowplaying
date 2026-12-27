@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use ureq::http::Uri;
 use ureq::tls::{RootCerts, TlsConfig};
+use url::Url;
 
 use crate::{Artwork, Error, MAX_ARTWORK, Proxy, Result};
 
@@ -26,8 +26,6 @@ impl Agent {
                 // The download follows redirects itself, so that each host
                 // gets the route that the no-proxy rules give it.
                 .max_redirects(0)
-                // Use the certificates of the system, which can include the
-                // root certificate of a company proxy.
                 .tls_config(
                     TlsConfig::builder()
                         .root_certs(RootCerts::PlatformVerifier)
@@ -44,12 +42,9 @@ impl Agent {
         })
     }
 
-    fn route(&self, uri: &Uri) -> &ureq::Agent {
-        let host = uri.host().unwrap_or("");
-        let https = uri
-            .scheme_str()
-            .is_some_and(|s| s.eq_ignore_ascii_case("https"));
-        let port = uri.port_u16().unwrap_or(if https { 443 } else { 80 });
+    fn route(&self, url: &Url) -> &ureq::Agent {
+        let host = url.host_str().unwrap_or("");
+        let port = url.port_or_known_default().unwrap_or(80);
         match &self.proxied {
             Some((agent, proxy)) if !proxy.bypass(host, port) => agent,
             _ => &self.direct,
@@ -57,25 +52,22 @@ impl Agent {
     }
 
     pub fn download(&self, url: &str) -> Result<Artwork> {
-        let mut uri: Uri = url
-            .parse()
-            .map_err(|err| Error::Artwork(format!("{url}: {err}").into()))?;
+        let mut current =
+            Url::parse(url).map_err(|err| Error::Artwork(format!("{url}: {err}").into()))?;
         for _ in 0..=MAX_REDIRECTS {
             let mut response = self
-                .route(&uri)
-                .get(&uri)
+                .route(&current)
+                .get(current.as_str())
                 .call()
                 .map_err(|err| failed(url, err))?;
             if response.status().is_redirection() {
-                let location = response
+                current = response
                     .headers()
                     .get("location")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|loc| resolve(&uri, loc))
+                    .and_then(|v| resolve(&current, &String::from_utf8_lossy(v.as_bytes())))
                     .ok_or_else(|| {
                         Error::Artwork(format!("{url}: a redirect without a valid location").into())
                     })?;
-                uri = location;
                 continue;
             }
             let declared = response
@@ -97,28 +89,12 @@ impl Agent {
 
 /// Resolves a `Location` header against the address that gave it. Only web
 /// addresses are followed.
-fn resolve(base: &Uri, location: &str) -> Option<Uri> {
-    let location = location.trim();
-    let scheme = base.scheme_str()?;
-    let authority = base.authority()?.as_str();
-    let absolute = if is_web(location) {
-        location.to_owned()
-    } else if location.contains("://") {
-        return None;
-    } else if let Some(rest) = location.strip_prefix("//") {
-        format!("{scheme}://{rest}")
-    } else if location.starts_with('/') {
-        format!("{scheme}://{authority}{location}")
-    } else {
-        let path = base.path();
-        let dir = &path[..path.rfind('/').map_or(0, |i| i + 1)];
-        let dir = if dir.is_empty() { "/" } else { dir };
-        format!("{scheme}://{authority}{dir}{location}")
-    };
-    absolute.parse().ok()
+fn resolve(base: &Url, location: &str) -> Option<Url> {
+    let mut url = base.join(location.trim()).ok()?;
+    url.set_fragment(None);
+    matches!(url.scheme(), "http" | "https").then_some(url)
 }
-/// Refuses a response that is not an image. A captive portal or a soft 404
-/// answers 200 with a web page.
+/// Refuses a response that is not an image, such as a web page.
 fn image_only(url: &str, artwork: Artwork) -> Result<Artwork> {
     let Artwork::Bytes { mime, data } = &artwork else {
         return Ok(artwork);
@@ -156,9 +132,29 @@ mod tests {
 
     #[test]
     fn redirects_resolve_against_the_base() {
-        let base: Uri = "https://a.test:8443/img/x.jpg?q=1".parse().unwrap();
-        let get = |loc| resolve(&base, loc).map(|u| u.to_string());
-        assert_eq!(get("http://b.test/y").as_deref(), Some("http://b.test/y"));
+        let base = Url::parse("https://a.test:8443/img/x.jpg?q=1").unwrap();
+        let get = |loc| resolve(&base, loc).map(String::from);
+        assert_eq!(
+            get("?v=2").as_deref(),
+            Some("https://a.test:8443/img/x.jpg?v=2")
+        );
+        assert_eq!(
+            get("../top.png").as_deref(),
+            Some("https://a.test:8443/top.png")
+        );
+        assert_eq!(
+            get("#x").as_deref(),
+            Some("https://a.test:8443/img/x.jpg?q=1")
+        );
+        assert_eq!(
+            get("/a b.png").as_deref(),
+            Some("https://a.test:8443/a%20b.png")
+        );
+        assert_eq!(
+            get("/café.png").as_deref(),
+            Some("https://a.test:8443/caf%C3%A9.png")
+        );
+        assert_eq!(get("HTTP://b.test/y").as_deref(), Some("http://b.test/y"));
         assert_eq!(get("//c.test/z").as_deref(), Some("https://c.test/z"));
         assert_eq!(
             get("/root.png").as_deref(),

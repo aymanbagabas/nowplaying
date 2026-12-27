@@ -63,6 +63,14 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
+        // The reader of stdout stopped early, as `head` does.
+        Err(err)
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|err| err.kind() == std::io::ErrorKind::BrokenPipe) =>
+        {
+            ExitCode::SUCCESS
+        }
         Err(err) => {
             eprintln!("now: {err}");
             ExitCode::FAILURE
@@ -71,6 +79,14 @@ fn main() -> ExitCode {
 }
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Prints a line to stdout. Unlike `println!`, it returns an error, rather
+/// than a panic, when stdout is closed.
+macro_rules! out {
+    ($($arg:tt)*) => {
+        writeln!(std::io::stdout(), $($arg)*)
+    };
+}
 
 fn run(cli: Cli) -> Result<()> {
     let client = client()?;
@@ -156,18 +172,15 @@ fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
     match artwork {
         // A pipe or a file expects image data, so give the address only to
         // a person.
-        Artwork::Url(url) if output.is_none() && terminal => println!("{url}"),
+        Artwork::Url(url) if output.is_none() && terminal => out!("{url}")?,
         Artwork::Url(url) => Err(format!("the artwork is only available as a URL: {url}"))?,
         Artwork::Bytes { .. } if output.is_none() && terminal => {
             Err("refusing to write image data to a terminal; use -o FILE or -o -")?
         }
         Artwork::Bytes { data, .. } if to_stdout => {
             let mut out = std::io::stdout().lock();
-            match out.write_all(&data).and_then(|()| out.flush()) {
-                // The reader stopped early, as `head` does; that is not an error.
-                Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
-                result => result?,
-            }
+            out.write_all(&data)?;
+            out.flush()?;
         }
         Artwork::Bytes { data, .. } => {
             let path = output.expect("checked above");
@@ -181,20 +194,20 @@ fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
 fn status(player: &Player, json: bool) -> Result<()> {
     let status = player.status()?;
     if json {
-        println!(
+        out!(
             "{}",
             serde_json::to_string_pretty(&JsonStatus::new(player, &status, None))?
-        );
+        )?;
         return Ok(());
     }
     let meta = &status.metadata;
-    println!("{}", meta.title.as_deref().unwrap_or("(no title)"));
+    out!("{}", meta.title.as_deref().unwrap_or("(no title)"))?;
     let byline: Vec<&str> = [meta.artist.as_deref(), meta.album.as_deref()]
         .into_iter()
         .flatten()
         .collect();
     if !byline.is_empty() {
-        println!("{}", byline.join(" - "));
+        out!("{}", byline.join(" - "))?;
     }
     let mut state = status.playback.to_string();
     if let Some(position) = status.position {
@@ -203,9 +216,9 @@ fn status(player: &Player, json: bool) -> Result<()> {
             state += &format!(" / {}", clock(duration));
         }
     }
-    println!("{state}  ({})", player.id());
+    out!("{state}  ({})", player.id())?;
     if let Some(url) = &meta.art_url {
-        println!("art: {url}");
+        out!("art: {url}")?;
     }
     Ok(())
 }
@@ -229,17 +242,17 @@ fn list(client: &Client, json: bool) -> Result<()> {
             .iter()
             .map(|(player, status, current)| JsonStatus::new(player, status, Some(*current)))
             .collect();
-        println!("{}", serde_json::to_string_pretty(&rows)?);
+        out!("{}", serde_json::to_string_pretty(&rows)?)?;
         return Ok(());
     }
     for (player, status, current) in &rows {
         let title = status.metadata.title.as_deref().unwrap_or("");
         let mark = if *current { '*' } else { ' ' };
-        println!(
+        out!(
             "{mark} {:<40} {:<8} {title}",
             player.id(),
             status.playback.to_string()
-        );
+        )?;
     }
     Ok(())
 }
