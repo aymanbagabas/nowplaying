@@ -11,7 +11,7 @@
 //! ```
 
 // Without a backend, the shared code that backends call is unused.
-#![cfg_attr(not(any(windows, mpris)), allow(dead_code))]
+#![cfg_attr(not(any(windows, mpris, target_os = "macos")), allow(dead_code))]
 
 use std::fmt;
 use std::time::Duration;
@@ -24,7 +24,11 @@ mod platform;
 #[path = "mpris.rs"]
 mod platform;
 
-#[cfg(not(any(windows, mpris)))]
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod platform;
+
+#[cfg(not(any(windows, mpris, target_os = "macos")))]
 #[path = "unsupported.rs"]
 mod platform;
 
@@ -162,7 +166,8 @@ pub struct Player {
 
 impl Player {
     /// A unique identifier, for example `Spotify.exe` or `chrome.exe#2` on
-    /// Windows, or the MPRIS bus name without its prefix, such as `vlc`.
+    /// Windows, the MPRIS bus name without its prefix, such as `vlc`, or the
+    /// bundle identifier on macOS, such as `com.spotify.client`.
     pub fn id(&self) -> &str {
         &self.id
     }
