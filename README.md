@@ -117,6 +117,9 @@ of the previous track, because they load the image after the title.
 - To build the library, you must have the Xcode command line tools
   (`xcode-select --install`). The build compiles the adapter with
   `xcrun clang`.
+- The adapter source is a git submodule in `nowplaying/mediaremote-adapter`.
+  Clone the repository with `git clone --recurse-submodules`, or run
+  `git submodule update --init` in a clone that you have already.
 - The adapter sees and controls only the now playing app that macOS selects.
   Thus there is at most one player, and it is the current player.
 - The player id is the bundle identifier of the app, for example

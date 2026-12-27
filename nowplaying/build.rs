@@ -15,7 +15,7 @@ fn main() {
     }
 }
 
-/// Compiles the vendored mediaremote-adapter into the dylib that the macOS
+/// Compiles the mediaremote-adapter submodule into the dylib that the macOS
 /// backend embeds and loads through `/usr/bin/perl`.
 fn build_adapter() {
     println!("cargo::rerun-if-changed=build.rs");
@@ -23,6 +23,9 @@ fn build_adapter() {
     println!("cargo::rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("mediaremote-adapter");
+    if !root.join("bin/mediaremote-adapter.pl").is_file() {
+        panic!("mediaremote-adapter: the submodule is missing; run `git submodule update --init`");
+    }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("MediaRemoteAdapter");
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
         "aarch64" => "arm64",

@@ -1,7 +1,7 @@
 //! The macOS backend, over the private MediaRemote framework.
 //!
 //! Since macOS 15.4, only entitled processes can use MediaRemote. One of them
-//! is `/usr/bin/perl`, so this backend runs the vendored
+//! is `/usr/bin/perl`, so this backend runs the
 //! [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) Perl
 //! script, which loads the adapter dylib into Perl and prints JSON.
 //!
