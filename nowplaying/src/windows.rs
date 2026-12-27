@@ -40,36 +40,44 @@ impl Client {
     }
 
     pub fn players(&self) -> Result<Vec<Player>> {
-        let sessions = self.manager.GetSessions()?;
-        (0..sessions.Size()?)
-            .map(|i| Player::new(sessions.GetAt(i)?))
-            .collect()
+        sessions(&self.manager)
     }
 
-    /// Returns the index of the current session in `players`.
-    ///
-    /// WinRT hands out a new object for each call, so the sessions cannot be
-    /// compared by identity. Match on the app first; when an app has several
-    /// sessions, match on the state that both objects read from the system.
     pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
-        let Some(current) = optional(self.manager.GetCurrentSession())? else {
-            return Ok(None);
-        };
-        let app = current.SourceAppUserModelId()?.to_string_lossy();
-        let candidates: Vec<usize> = (0..players.len())
-            .filter(|&i| players[i].app == app)
-            .collect();
-        if candidates.len() <= 1 {
-            return Ok(candidates.first().copied());
+        match optional(self.manager.GetCurrentSession())? {
+            Some(current) => locate(&current, players),
+            None => Ok(None),
         }
-        let wanted = fingerprint(&current)?;
-        for &i in &candidates {
-            if fingerprint(&players[i].session)? == wanted {
-                return Ok(Some(i));
-            }
-        }
-        Ok(Some(candidates[0]))
     }
+}
+
+fn sessions(manager: &Manager) -> Result<Vec<Player>> {
+    let sessions = manager.GetSessions()?;
+    (0..sessions.Size()?)
+        .map(|i| Player::new(sessions.GetAt(i)?, manager.clone()))
+        .collect()
+}
+
+/// Returns the index of the `current` session in `players`.
+///
+/// WinRT hands out a new object for each call, so the sessions cannot be
+/// compared by identity. Match on the app first; when an app has several
+/// sessions, match on the state that both objects read from the system.
+fn locate(current: &Session, players: &[Player]) -> Result<Option<usize>> {
+    let app = current.SourceAppUserModelId()?.to_string_lossy();
+    let candidates: Vec<usize> = (0..players.len())
+        .filter(|&i| players[i].app == app)
+        .collect();
+    if candidates.len() <= 1 {
+        return Ok(candidates.first().copied());
+    }
+    let wanted = fingerprint(current)?;
+    for &i in &candidates {
+        if fingerprint(&players[i].session)? == wanted {
+            return Ok(Some(i));
+        }
+    }
+    Ok(Some(candidates[0]))
 }
 
 fn fingerprint(session: &Session) -> Result<(WinStatus, i64, i64)> {
@@ -84,18 +92,39 @@ fn fingerprint(session: &Session) -> Result<(WinStatus, i64, i64)> {
 pub(crate) struct Player {
     app: String,
     session: Session,
+    manager: Manager,
 }
 
 impl Player {
-    fn new(session: Session) -> Result<Self> {
+    fn new(session: Session, manager: Manager) -> Result<Self> {
         Ok(Self {
             app: session.SourceAppUserModelId()?.to_string_lossy(),
             session,
+            manager,
         })
     }
 
     pub fn app(&self) -> &str {
         &self.app
+    }
+
+    /// Asks the system now, with the same matching as `Client::current`.
+    pub fn is_current(&self) -> Result<bool> {
+        let Some(current) = optional(self.manager.GetCurrentSession())? else {
+            return Ok(false);
+        };
+        if current.SourceAppUserModelId()?.to_string_lossy() != self.app {
+            return Ok(false);
+        }
+        let players = sessions(&self.manager)?;
+        let same_app = players.iter().filter(|p| p.app == self.app).count();
+        if same_app <= 1 {
+            return Ok(true);
+        }
+        Ok(match locate(&current, &players)? {
+            Some(i) => fingerprint(&players[i].session)? == fingerprint(&self.session)?,
+            None => false,
+        })
     }
 
     pub fn status(&self) -> Result<Status> {

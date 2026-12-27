@@ -7,15 +7,14 @@ use nowplaying::Client;
 
 fn main() -> nowplaying::Result<()> {
     let client = Client::new()?;
-    let players = client.players()?;
 
-    for player in &players {
+    for player in client.players()? {
         let status = player.status()?;
-        let mark = if player.is_current() { '*' } else { ' ' };
+        let mark = if player.is_current()? { '*' } else { ' ' };
         println!("{mark} {} [{}]", player.id(), status.playback);
     }
 
-    let Some(player) = players.into_iter().find(|p| p.is_current()) else {
+    let Some(player) = client.current()? else {
         println!("no media player is active");
         return Ok(());
     };

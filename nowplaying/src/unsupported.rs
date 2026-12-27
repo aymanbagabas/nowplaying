@@ -25,6 +25,10 @@ impl Player {
         ""
     }
 
+    pub fn is_current(&self) -> Result<bool> {
+        Err(Error::UnsupportedPlatform)
+    }
+
     pub fn status(&self) -> Result<Status> {
         Err(Error::UnsupportedPlatform)
     }

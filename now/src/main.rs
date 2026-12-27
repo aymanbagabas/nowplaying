@@ -128,27 +128,26 @@ fn status(player: &Player, json: bool) -> Result<()> {
 
 fn list(client: &Client, json: bool) -> Result<()> {
     let players = client.players()?;
-    let mut rows = Vec::with_capacity(players.len());
-    for player in &players {
-        let status = player.status()?;
-        if json {
-            rows.push(serde_json::to_value(JsonStatus::new(
-                player,
-                &status,
-                Some(player.is_current()),
-            ))?);
-        } else {
-            let title = status.metadata.title.as_deref().unwrap_or("");
-            let mark = if player.is_current() { '*' } else { ' ' };
-            println!(
-                "{mark} {:<40} {:<8} {title}",
-                player.id(),
-                status.playback.to_string()
-            );
-        }
-    }
+    let rows = players
+        .iter()
+        .map(|p| Ok((p, p.status()?, p.is_current()?)))
+        .collect::<Result<Vec<_>>>()?;
     if json {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|(player, status, current)| JsonStatus::new(player, status, Some(*current)))
+            .collect();
         println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    for (player, status, current) in &rows {
+        let title = status.metadata.title.as_deref().unwrap_or("");
+        let mark = if *current { '*' } else { ' ' };
+        println!(
+            "{mark} {:<40} {:<8} {title}",
+            player.id(),
+            status.playback.to_string()
+        );
     }
     Ok(())
 }

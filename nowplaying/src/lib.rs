@@ -35,24 +35,14 @@ impl Client {
 
     /// Returns all players that the operating system reports.
     pub fn players(&self) -> Result<Vec<Player>> {
-        let sessions = self.inner.players()?;
-        let current = self.inner.current(&sessions)?;
-        let ids = unique_ids(sessions.iter().map(platform::Player::app));
-        Ok(sessions
-            .into_iter()
-            .zip(ids)
-            .enumerate()
-            .map(|(i, (inner, id))| Player {
-                inner,
-                id,
-                current: current == Some(i),
-            })
-            .collect())
+        Ok(wrap(self.inner.players()?).collect())
     }
 
     /// Returns the player that the operating system selects as current.
     pub fn current(&self) -> Result<Option<Player>> {
-        Ok(self.players()?.into_iter().find(Player::is_current))
+        let sessions = self.inner.players()?;
+        let current = self.inner.current(&sessions)?;
+        Ok(current.and_then(|i| wrap(sessions).nth(i)))
     }
 
     /// Finds a player by its identifier.
@@ -65,6 +55,14 @@ impl Client {
         let index = find_index(&ids, query)?;
         Ok(players.swap_remove(index))
     }
+}
+
+fn wrap(sessions: Vec<platform::Player>) -> impl Iterator<Item = Player> {
+    let ids = unique_ids(sessions.iter().map(platform::Player::app));
+    sessions
+        .into_iter()
+        .zip(ids)
+        .map(|(inner, id)| Player { inner, id })
 }
 
 /// One app can have several sessions, so later sessions of an app get a
@@ -105,7 +103,6 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 pub struct Player {
     inner: platform::Player,
     id: String,
-    current: bool,
 }
 
 impl Player {
@@ -120,10 +117,9 @@ impl Player {
         self.inner.app()
     }
 
-    /// Whether the operating system selected this player as current when it
-    /// was listed.
-    pub fn is_current(&self) -> bool {
-        self.current
+    /// Asks the operating system whether this player is the current one now.
+    pub fn is_current(&self) -> Result<bool> {
+        self.inner.is_current()
     }
 
     /// Reads the current state of the player.
