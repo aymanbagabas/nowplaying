@@ -6,11 +6,13 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as WinStatus,
 };
+use windows::Media::MediaPlaybackAutoRepeatMode as WinRepeat;
 use windows::Storage::Streams::DataReader;
 use windows::core::HSTRING;
 
 use crate::{
-    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Result, Status,
+    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Repeat, Result,
+    Status,
 };
 
 /// WinRT time values count 100 ns ticks.
@@ -150,10 +152,17 @@ impl Player {
             WinStatus::Stopped => PlaybackStatus::Stopped,
             _ => PlaybackStatus::Unknown,
         };
-        let rate = match optional(info.PlaybackRate())? {
-            Some(rate) => rate.Value()?,
-            None => 1.0,
-        };
+        let reported_rate = optional(info.PlaybackRate())?
+            .map(|r| r.Value())
+            .transpose()?;
+        let rate = reported_rate.unwrap_or(1.0);
+        let shuffle = optional(info.IsShuffleActive())?
+            .map(|s| s.Value())
+            .transpose()?;
+        let repeat = optional(info.AutoRepeatMode())?
+            .map(|m| m.Value())
+            .transpose()?
+            .and_then(repeat);
 
         let timeline = self.session.GetTimelineProperties()?;
         let timeline = Timeline {
@@ -172,6 +181,7 @@ impl Player {
             track_number: u32::try_from(props.TrackNumber()?).ok().filter(|&n| n > 0),
             duration: timeline.duration(),
             art_url: None,
+            genres: props.Genres()?.into_iter().filter_map(non_empty).collect(),
         };
 
         Ok(Status {
@@ -191,6 +201,9 @@ impl Player {
                 previous: controls.IsPreviousEnabled()?,
                 seek: controls.IsPlaybackPositionEnabled()?,
             },
+            shuffle,
+            repeat,
+            rate: reported_rate.filter(|r| r.is_finite()),
         })
     }
 
@@ -246,6 +259,15 @@ fn accepted(ok: bool, command: &'static str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::Rejected(command))
+    }
+}
+
+fn repeat(mode: WinRepeat) -> Option<Repeat> {
+    match mode {
+        WinRepeat::None => Some(Repeat::Off),
+        WinRepeat::Track => Some(Repeat::Track),
+        WinRepeat::List => Some(Repeat::List),
+        _ => None,
     }
 }
 
