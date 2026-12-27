@@ -45,7 +45,7 @@ impl Client {
 
     pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
         match optional(self.manager.GetCurrentSession())? {
-            Some(current) => locate(&current, players),
+            Some(current) => locate(&current, None, players),
             None => Ok(None),
         }
     }
@@ -53,31 +53,54 @@ impl Client {
 
 fn sessions(manager: &Manager) -> Result<Vec<Player>> {
     let sessions = manager.GetSessions()?;
-    (0..sessions.Size()?)
-        .map(|i| Player::new(sessions.GetAt(i)?, manager.clone()))
-        .collect()
+    let mut players: Vec<Player> = Vec::new();
+    for i in 0..sessions.Size()? {
+        let session = sessions.GetAt(i)?;
+        let app = session.SourceAppUserModelId()?.to_string_lossy();
+        let ordinal = players.iter().filter(|p| p.app == app).count();
+        players.push(Player {
+            app,
+            ordinal,
+            session,
+            manager: manager.clone(),
+        });
+    }
+    Ok(players)
 }
 
-/// Returns the index of the `current` session in `players`.
+/// Returns the index of `session` in `players`.
 ///
 /// WinRT hands out a new object for each call, so the sessions cannot be
 /// compared by identity. Match on the app first; when an app has several
 /// sessions, match on the state that both objects read from the system.
-fn locate(current: &Session, players: &[Player]) -> Result<Option<usize>> {
-    let app = current.SourceAppUserModelId()?.to_string_lossy();
+/// When that state ties, or matches nothing, prefer the session at
+/// `ordinal` among the app's sessions, and else the first one.
+fn locate(session: &Session, ordinal: Option<usize>, players: &[Player]) -> Result<Option<usize>> {
+    let app = session.SourceAppUserModelId()?.to_string_lossy();
     let candidates: Vec<usize> = (0..players.len())
         .filter(|&i| players[i].app == app)
         .collect();
     if candidates.len() <= 1 {
         return Ok(candidates.first().copied());
     }
-    let wanted = fingerprint(current)?;
+    let preferred = ordinal.and_then(|n| candidates.get(n).copied());
+    let wanted = fingerprint(session)?;
+    let mut matches = Vec::new();
     for &i in &candidates {
         if fingerprint(&players[i].session)? == wanted {
-            return Ok(Some(i));
+            matches.push(i);
         }
     }
-    Ok(Some(candidates[0]))
+    Ok(Some(pick(&candidates, &matches, preferred)))
+}
+
+/// Picks among an app's `candidates` given the ones whose state `matches`.
+fn pick(candidates: &[usize], matches: &[usize], preferred: Option<usize>) -> usize {
+    match (matches.first(), preferred) {
+        (Some(_), Some(p)) if matches.contains(&p) => p,
+        (Some(&first), _) => first,
+        (None, p) => p.unwrap_or(candidates[0]),
+    }
 }
 
 fn fingerprint(session: &Session) -> Result<(WinStatus, i64, i64)> {
@@ -91,19 +114,13 @@ fn fingerprint(session: &Session) -> Result<(WinStatus, i64, i64)> {
 
 pub(crate) struct Player {
     app: String,
+    /// The position of this session among the sessions of its app.
+    ordinal: usize,
     session: Session,
     manager: Manager,
 }
 
 impl Player {
-    fn new(session: Session, manager: Manager) -> Result<Self> {
-        Ok(Self {
-            app: session.SourceAppUserModelId()?.to_string_lossy(),
-            session,
-            manager,
-        })
-    }
-
     pub fn app(&self) -> &str {
         &self.app
     }
@@ -117,14 +134,8 @@ impl Player {
             return Ok(false);
         }
         let players = sessions(&self.manager)?;
-        let same_app = players.iter().filter(|p| p.app == self.app).count();
-        if same_app <= 1 {
-            return Ok(true);
-        }
-        Ok(match locate(&current, &players)? {
-            Some(i) => fingerprint(&players[i].session)? == fingerprint(&self.session)?,
-            None => false,
-        })
+        let current = locate(&current, None, &players)?;
+        Ok(current.is_some() && locate(&self.session, Some(self.ordinal), &players)? == current)
     }
 
     pub fn status(&self) -> Result<Status> {
@@ -291,6 +302,20 @@ mod tests {
             timeline().position(true, 1.0, now),
             Some(Duration::from_secs(180))
         );
+    }
+
+    #[test]
+    fn pick_breaks_state_ties_by_ordinal() {
+        let candidates = [1, 3, 4];
+        // Sessions 1 and 3 report the same state.
+        assert_eq!(pick(&candidates, &[1, 3], None), 1);
+        assert_eq!(pick(&candidates, &[1, 3], Some(1)), 1);
+        assert_eq!(pick(&candidates, &[1, 3], Some(3)), 3);
+        // The preferred session does not match, so the state wins.
+        assert_eq!(pick(&candidates, &[4], Some(1)), 4);
+        // Nothing matches (the state changed between reads).
+        assert_eq!(pick(&candidates, &[], Some(3)), 3);
+        assert_eq!(pick(&candidates, &[], None), 1);
     }
 
     #[test]
