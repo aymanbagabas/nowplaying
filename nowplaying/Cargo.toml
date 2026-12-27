@@ -4,14 +4,14 @@ version = "0.1.0"
 edition = "2024"
 description = "Read and control media players with the native API of each operating system"
 
-[dependencies]
-ureq = { version = "3.6.1", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"], optional = true }
-
 [target."cfg(windows)".dependencies]
 windows = { version = "0.101.0", features = ["Media_Control", "Foundation", "Foundation_Collections", "Storage_Streams"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
 base64 = "0.23.1"
+libc = "0.2.192"
+# Only MPRIS players give artwork as a web address.
+ureq = { version = "3.6.1", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"], optional = true }
 zbus = "6.9.0"
 
 [features]

@@ -343,22 +343,35 @@ fn load(url: &str) -> Result<Option<Artwork>> {
     }
     let path = match strip_prefix(url, "file://") {
         // Only a local host is valid: `file:///path` or `file://localhost/path`.
-        Some(rest) if rest.starts_with('/') => rest,
-        Some(rest) if strip_prefix(rest, "localhost/").is_some() => &rest[9..],
+        Some(rest) if rest.starts_with('/') => percent_decode(rest),
+        Some(rest) if strip_prefix(rest, "localhost/").is_some() => percent_decode(&rest[9..]),
         Some(_) => return Ok(Some(Artwork::Url(url.to_owned()))),
-        None if url.starts_with('/') => url,
+        // A plain path is not an address, so it has no percent escapes.
+        None if url.starts_with('/') => url.as_bytes().to_vec(),
         None => return Ok(Some(Artwork::Url(url.to_owned()))),
     };
-    read_file(&percent_decode(path))
+    read_file(&path)
 }
 
 fn read_file(path: &[u8]) -> Result<Option<Artwork>> {
     use std::io::Read;
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
 
     let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
     let failed = |err: std::io::Error| Error::Artwork(format!("{}: {err}", path.display()).into());
-    let file = std::fs::File::open(path).map_err(failed)?;
+    // Opening a FIFO waits for a writer, unless the open does not block. On
+    // a regular file, the flag has no effect.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(failed)?;
+    if !file.metadata().map_err(failed)?.is_file() {
+        return Err(Error::Artwork(
+            format!("{}: not a regular file", path.display()).into(),
+        ));
+    }
     let mut data = Vec::new();
     file.take(MAX_ARTWORK + 1)
         .read_to_end(&mut data)
@@ -510,6 +523,21 @@ mod tests {
         }
         std::fs::write(&file, []).unwrap();
         assert_eq!(load(path).unwrap(), None);
+        // A plain path keeps its percent signs.
+        let literal = dir.join("100%41.png");
+        std::fs::write(&literal, [0x89, b'P', b'N', b'G']).unwrap();
+        assert_eq!(bytes(load(literal.to_str().unwrap()).unwrap()).1.len(), 4);
+        // A FIFO must not block, and a directory is not an image.
+        let fifo = dir.join("fifo");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(load(fifo.to_str().unwrap()).is_err());
+        assert!(load(dir.to_str().unwrap()).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(load(path), Err(Error::Artwork(_))));
 

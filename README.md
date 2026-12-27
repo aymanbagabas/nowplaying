@@ -35,12 +35,15 @@ Positions and durations in the JSON output are in seconds.
 `now artwork` writes the image to the file of `-o`, or to stdout when stdout
 is not a terminal. On a terminal, it refuses to write image data unless you
 give `-o -`. When the player gives an address that `now` cannot read, it
-prints the address, or fails when you give `-o`.
+prints the address on a terminal, and fails otherwise.
 
-`now` downloads artwork that a player gives as a web address. It sends the
-download through the proxy in `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY` (the
-first one that is set), and connects directly to the hosts in `NO_PROXY`. When
-an address is not valid, `now` prints a warning and tries the next variable.
+On Linux and BSD, `now` downloads artwork that a player gives as a web
+address. It sends the download through the proxy in `ALL_PROXY`,
+`HTTPS_PROXY` or `HTTP_PROXY` (the first one that is set), and connects
+directly to the hosts in `NO_PROXY`. `NO_PROXY` takes domains (which include
+their subdomains), addresses, ranges such as `10.0.0.0/8`, `host:port` and
+`*`. When an address is not valid, `now` prints a warning and tries the next
+variable.
 
 ## Library
 
@@ -62,17 +65,22 @@ or `Artwork::Url` with an address that the library cannot read. Windows gives
 the image data. MPRIS players give an address: the library reads `file://`
 and `data:` addresses, and `Metadata::art_url` shows the address.
 
-Turn on the `http` feature to download web addresses. The client connects
-directly unless you give it a proxy; the library never reads proxy settings
-from the environment:
+Turn on the `http` feature to download web addresses. Only MPRIS players give
+them, so on Windows and macOS the feature adds no dependencies, and the proxy
+has no effect. The client connects directly unless you give it a proxy; the
+library never reads proxy settings from the environment:
 
 ```rust
-let proxy = nowplaying::Proxy::new("socks5://127.0.0.1:1080")?.no_proxy("localhost");
+let proxy = nowplaying::Proxy::new("socks5://127.0.0.1:1080")?
+    .no_proxy("localhost")
+    .no_proxy("10.0.0.0/8");
 let client = nowplaying::Client::builder().proxy(proxy).build()?;
 ```
 
-The proxy can be `http`, `https`, `socks4`, `socks4a` or `socks5`. Downloads
-use the certificates of the system. See
+The proxy can be `http`, `https`, `socks4`, `socks4a` or `socks5`.
+`Proxy::no_proxy` follows the `NO_PROXY` rules of curl. Downloads use the
+certificates of the system, follow up to 10 redirects, and must return an
+image. See
 `cargo run -p nowplaying --features http --example artwork -- cover.jpg`.
 
 Just after a track change, some players still give no artwork or the artwork
@@ -87,6 +95,8 @@ of the previous track, because they load the image after the title.
 - Apps report the playback position only now and then. While a player plays,
   the library adds the time since the last report.
 - After a seek, some apps report the new position a second or two later.
+- Windows gives the artwork as image data. When an app gives a web address,
+  Windows downloads it itself.
 
 ## Linux and BSD notes
 

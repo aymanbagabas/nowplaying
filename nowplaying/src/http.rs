@@ -1,129 +1,144 @@
 //! Artwork downloads, for players that give only a web address.
 
-use std::fmt;
 use std::time::Duration;
 
+use ureq::http::Uri;
 use ureq::tls::{RootCerts, TlsConfig};
 
-use crate::{Artwork, Error, MAX_ARTWORK, Result};
+use crate::{Artwork, Error, MAX_ARTWORK, Proxy, Result};
 
-/// The longest time that one download can take, with redirects.
+/// The longest time that one request can take.
 const TIMEOUT: Duration = Duration::from_secs(30);
-
-/// A proxy for artwork downloads.
-///
-/// ```
-/// # fn main() -> nowplaying::Result<()> {
-/// let proxy = nowplaying::Proxy::new("socks5://user:secret@proxy.example:1080")?
-///     .no_proxy("localhost")
-///     .no_proxy(".internal.example");
-/// let client = nowplaying::Client::builder().proxy(proxy);
-/// # Ok(())
-/// # }
-/// ```
-#[derive(Clone)]
-pub struct Proxy {
-    proxy: ureq::Proxy,
-    no_proxy: Vec<String>,
-}
-
-impl Proxy {
-    /// Parses a proxy address of the form `scheme://user:password@host:port`.
-    ///
-    /// The scheme is `http` (the default), `https`, `socks4`, `socks4a`,
-    /// `socks5` or `socks`. Percent-encode the user name and the password.
-    pub fn new(url: &str) -> Result<Self> {
-        let proxy = ureq::Proxy::new(url).map_err(invalid)?;
-        Ok(Self {
-            proxy,
-            no_proxy: Vec::new(),
-        })
-    }
-
-    /// Connects directly, without the proxy, to the hosts that match
-    /// `pattern`: `example.com` matches only that host, `.example.com` and
-    /// `*.example.com` match its subdomains, and `*` matches every host.
-    pub fn no_proxy(mut self, pattern: &str) -> Self {
-        self.no_proxy.push(pattern.to_owned());
-        self
-    }
-
-    fn build(&self) -> Result<ureq::Proxy> {
-        if self.no_proxy.is_empty() {
-            return Ok(self.proxy.clone());
-        }
-        let p = &self.proxy;
-        let mut builder = ureq::Proxy::builder(p.protocol())
-            .host(p.host())
-            .port(p.port());
-        if let Some(user) = p.username() {
-            builder = builder.username(user);
-        }
-        if let Some(password) = p.password() {
-            builder = builder.password(password);
-        }
-        for pattern in &self.no_proxy {
-            builder = builder.no_proxy(pattern);
-        }
-        builder.build().map_err(invalid)
-    }
-}
-
-/// Hides the password.
-impl fmt::Debug for Proxy {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let p = &self.proxy;
-        f.debug_struct("Proxy")
-            .field("protocol", &p.protocol())
-            .field("host", &p.host())
-            .field("port", &p.port())
-            .field("username", &p.username())
-            .field("no_proxy", &self.no_proxy)
-            .finish()
-    }
-}
-
-/// The address can hold a password, so the message leaves it out.
-fn invalid(err: ureq::Error) -> Error {
-    Error::InvalidProxy(err.to_string())
-}
+const MAX_REDIRECTS: usize = 10;
 
 /// Sends the downloads. Players share the agent of their client.
 #[derive(Clone)]
-pub(crate) struct Agent(ureq::Agent);
+pub(crate) struct Agent {
+    direct: ureq::Agent,
+    proxied: Option<(ureq::Agent, Proxy)>,
+}
 
 impl Agent {
     pub fn new(proxy: Option<&Proxy>) -> Result<Self> {
-        let config = ureq::Agent::config_builder()
-            .proxy(proxy.map(Proxy::build).transpose()?)
-            // Use the certificates of the system, which can include the root
-            // certificate of a company proxy.
-            .tls_config(
-                TlsConfig::builder()
-                    .root_certs(RootCerts::PlatformVerifier)
-                    .build(),
-            )
-            .timeout_global(Some(TIMEOUT))
-            .user_agent(concat!("nowplaying/", env!("CARGO_PKG_VERSION")))
-            .build();
-        Ok(Self(config.into()))
+        let agent = |proxy: Option<ureq::Proxy>| -> ureq::Agent {
+            ureq::Agent::config_builder()
+                .proxy(proxy)
+                // The download follows redirects itself, so that each host
+                // gets the route that the no-proxy rules give it.
+                .max_redirects(0)
+                // Use the certificates of the system, which can include the
+                // root certificate of a company proxy.
+                .tls_config(
+                    TlsConfig::builder()
+                        .root_certs(RootCerts::PlatformVerifier)
+                        .build(),
+                )
+                .timeout_global(Some(TIMEOUT))
+                .user_agent(concat!("nowplaying/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .into()
+        };
+        Ok(Self {
+            direct: agent(None),
+            proxied: proxy.map(|p| (agent(Some(p.proxy.clone())), p.clone())),
+        })
+    }
+
+    fn route(&self, uri: &Uri) -> &ureq::Agent {
+        let host = uri.host().unwrap_or("");
+        let https = uri
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("https"));
+        let port = uri.port_u16().unwrap_or(if https { 443 } else { 80 });
+        match &self.proxied {
+            Some((agent, proxy)) if !proxy.bypass(host, port) => agent,
+            _ => &self.direct,
+        }
     }
 
     pub fn download(&self, url: &str) -> Result<Artwork> {
-        let mut response = self.0.get(url).call().map_err(|err| failed(url, err))?;
-        let declared = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let data = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_ARTWORK)
-            .read_to_vec()
-            .map_err(|err| failed(url, err))?;
-        Ok(Artwork::bytes(data, declared.as_deref()))
+        let mut uri: Uri = url
+            .parse()
+            .map_err(|err| Error::Artwork(format!("{url}: {err}").into()))?;
+        for _ in 0..=MAX_REDIRECTS {
+            let mut response = self
+                .route(&uri)
+                .get(&uri)
+                .call()
+                .map_err(|err| failed(url, err))?;
+            if response.status().is_redirection() {
+                let location = response
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|loc| resolve(&uri, loc))
+                    .ok_or_else(|| {
+                        Error::Artwork(format!("{url}: a redirect without a valid location").into())
+                    })?;
+                uri = location;
+                continue;
+            }
+            let declared = response
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let data = response
+                .body_mut()
+                .with_config()
+                .limit(MAX_ARTWORK)
+                .read_to_vec()
+                .map_err(|err| failed(url, err))?;
+            return image_only(url, Artwork::bytes(data, declared.as_deref()));
+        }
+        Err(Error::Artwork(format!("{url}: too many redirects").into()))
     }
+}
+
+/// Resolves a `Location` header against the address that gave it. Only web
+/// addresses are followed.
+fn resolve(base: &Uri, location: &str) -> Option<Uri> {
+    let location = location.trim();
+    let scheme = base.scheme_str()?;
+    let authority = base.authority()?.as_str();
+    let absolute = if is_web(location) {
+        location.to_owned()
+    } else if location.contains("://") {
+        return None;
+    } else if let Some(rest) = location.strip_prefix("//") {
+        format!("{scheme}://{rest}")
+    } else if location.starts_with('/') {
+        format!("{scheme}://{authority}{location}")
+    } else {
+        let path = base.path();
+        let dir = &path[..path.rfind('/').map_or(0, |i| i + 1)];
+        let dir = if dir.is_empty() { "/" } else { dir };
+        format!("{scheme}://{authority}{dir}{location}")
+    };
+    absolute.parse().ok()
+}
+/// Refuses a response that is not an image. A captive portal or a soft 404
+/// answers 200 with a web page.
+fn image_only(url: &str, artwork: Artwork) -> Result<Artwork> {
+    let Artwork::Bytes { mime, data } = &artwork else {
+        return Ok(artwork);
+    };
+    if data.is_empty() {
+        return Err(Error::Artwork(
+            format!("{url}: the response is empty").into(),
+        ));
+    }
+    let image = mime
+        .as_deref()
+        .and_then(|m| m.get(..6))
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"));
+    if !image {
+        let kind = mime.as_deref().unwrap_or("unknown type");
+        return Err(Error::Artwork(
+            format!("{url}: the response is not an image ({kind})").into(),
+        ));
+    }
+    Ok(artwork)
 }
 
 fn failed(url: &str, err: ureq::Error) -> Error {
@@ -140,20 +155,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn proxy_keeps_its_address_with_no_proxy_patterns() {
-        for url in [
-            "proxy.example:3128",
-            "http://user:p%40ss@proxy.example:8080",
-            "socks5://user:secret@127.0.0.1:1080",
-            "socks4a://[::1]:1080",
-        ] {
-            let plain = Proxy::new(url).unwrap();
-            let built = plain.clone().no_proxy("localhost").build().unwrap();
-            let original = plain.build().unwrap();
-            assert_eq!(built.uri(), original.uri(), "{url}");
-            assert_eq!(built.password(), original.password(), "{url}");
-            assert!(built.is_no_proxy(&"http://localhost/".parse().unwrap()));
-        }
+    fn redirects_resolve_against_the_base() {
+        let base: Uri = "https://a.test:8443/img/x.jpg?q=1".parse().unwrap();
+        let get = |loc| resolve(&base, loc).map(|u| u.to_string());
+        assert_eq!(get("http://b.test/y").as_deref(), Some("http://b.test/y"));
+        assert_eq!(get("//c.test/z").as_deref(), Some("https://c.test/z"));
+        assert_eq!(
+            get("/root.png").as_deref(),
+            Some("https://a.test:8443/root.png")
+        );
+        assert_eq!(
+            get("next.png").as_deref(),
+            Some("https://a.test:8443/img/next.png")
+        );
+        assert_eq!(get("file:///etc/passwd"), None);
+        assert_eq!(get("ftp://x/y"), None);
     }
 
     #[test]
@@ -164,9 +180,13 @@ mod tests {
     }
 
     #[test]
-    fn debug_hides_the_password() {
-        let proxy = Proxy::new("http://user:secret@host:1").unwrap();
-        assert!(!format!("{proxy:?}").contains("secret"));
+    fn only_images_are_artwork() {
+        let get = |data: &[u8], declared| image_only("u", Artwork::bytes(data.to_vec(), declared));
+        assert!(get(&[0xFF, 0xD8, 0xFF], Some("text/html")).is_ok());
+        assert!(get(b"\0\0", Some("Image/AVIF")).is_ok());
+        assert!(get(b"<html>err</html>", Some("text/html")).is_err());
+        assert!(get(b"\0\0", None).is_err());
+        assert!(get(b"", Some("image/png")).is_err());
     }
 
     #[test]

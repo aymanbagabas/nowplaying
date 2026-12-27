@@ -50,7 +50,8 @@ enum Cmd {
     /// Write the artwork image of the track to a file or a pipe.
     ///
     /// On a terminal, it prints the address of artwork that it cannot read,
-    /// and it refuses to write image data unless `-o -` is given.
+    /// and it refuses to write image data unless `-o -` is given. Elsewhere,
+    /// an address that it cannot read is an error.
     Artwork {
         /// The file to write, or `-` for stdout.
         #[arg(short, long, value_name = "FILE")]
@@ -150,17 +151,23 @@ fn env_proxy() -> Option<nowplaying::Proxy> {
 
 fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
     let artwork = player.artwork()?.ok_or("the player has no artwork")?;
+    let terminal = std::io::stdout().is_terminal();
     let to_stdout = output.is_none_or(|path| path == Path::new("-"));
     match artwork {
-        Artwork::Url(url) if output.is_none() => println!("{url}"),
+        // A pipe or a file expects image data, so give the address only to
+        // a person.
+        Artwork::Url(url) if output.is_none() && terminal => println!("{url}"),
         Artwork::Url(url) => Err(format!("the artwork is only available as a URL: {url}"))?,
-        Artwork::Bytes { .. } if output.is_none() && std::io::stdout().is_terminal() => {
+        Artwork::Bytes { .. } if output.is_none() && terminal => {
             Err("refusing to write image data to a terminal; use -o FILE or -o -")?
         }
         Artwork::Bytes { data, .. } if to_stdout => {
             let mut out = std::io::stdout().lock();
-            out.write_all(&data)?;
-            out.flush()?;
+            match out.write_all(&data).and_then(|()| out.flush()) {
+                // The reader stopped early, as `head` does; that is not an error.
+                Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+                result => result?,
+            }
         }
         Artwork::Bytes { data, .. } => {
             let path = output.expect("checked above");

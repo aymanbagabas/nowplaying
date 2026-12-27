@@ -11,18 +11,7 @@
 //! ```
 
 // Without a backend, the shared code that backends call is unused.
-#![cfg_attr(
-    not(any(
-        windows,
-        feature = "http",
-        target_os = "linux",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    )),
-    allow(dead_code)
-)]
+#![cfg_attr(not(any(windows, mpris)), allow(dead_code))]
 
 use std::fmt;
 use std::time::Duration;
@@ -31,41 +20,28 @@ use std::time::Duration;
 #[path = "windows.rs"]
 mod platform;
 
-#[cfg(any(
-    target_os = "linux",
-    target_os = "freebsd",
-    target_os = "openbsd",
-    target_os = "netbsd",
-    target_os = "dragonfly"
-))]
+#[cfg(mpris)]
 #[path = "mpris.rs"]
 mod platform;
 
-#[cfg(not(any(
-    windows,
-    any(
-        target_os = "linux",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    )
-)))]
+#[cfg(not(any(windows, mpris)))]
 #[path = "unsupported.rs"]
 mod platform;
 
-#[cfg(feature = "http")]
+// Only MPRIS players give artwork as a web address, so only they download.
+#[cfg(all(feature = "http", mpris))]
 mod http;
 #[cfg(feature = "http")]
-pub use http::Proxy;
-
+mod proxy;
+#[cfg(feature = "http")]
+pub use proxy::Proxy;
 /// The largest artwork that the library reads, in bytes.
 const MAX_ARTWORK: u64 = 32 << 20;
 
 /// A connection to the media player service of the operating system.
 pub struct Client {
     inner: platform::Client,
-    #[cfg(feature = "http")]
+    #[cfg(all(feature = "http", mpris))]
     http: http::Agent,
 }
 
@@ -108,7 +84,7 @@ impl Client {
         sessions.into_iter().zip(ids).map(|(inner, id)| Player {
             inner,
             id,
-            #[cfg(feature = "http")]
+            #[cfg(all(feature = "http", mpris))]
             http: self.http.clone(),
         })
     }
@@ -122,7 +98,9 @@ pub struct ClientBuilder {
 }
 
 impl ClientBuilder {
-    /// Sends artwork downloads through `proxy`.
+    /// Sends artwork downloads through `proxy`. Only MPRIS players give
+    /// artwork as a web address, so on Windows and macOS the proxy has no
+    /// effect.
     #[cfg(feature = "http")]
     pub fn proxy(mut self, proxy: Proxy) -> Self {
         self.proxy = Some(proxy);
@@ -130,9 +108,11 @@ impl ClientBuilder {
     }
 
     pub fn build(self) -> Result<Client> {
+        #[cfg(all(feature = "http", not(mpris)))]
+        let _ = self.proxy;
         Ok(Client {
             inner: platform::Client::new()?,
-            #[cfg(feature = "http")]
+            #[cfg(all(feature = "http", mpris))]
             http: http::Agent::new(self.proxy.as_ref())?,
         })
     }
@@ -176,7 +156,7 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 pub struct Player {
     inner: platform::Player,
     id: String,
-    #[cfg(feature = "http")]
+    #[cfg(all(feature = "http", mpris))]
     http: http::Agent,
 }
 
@@ -205,13 +185,13 @@ impl Player {
     /// Reads the artwork of the current track, or `None` when the player
     /// gives none.
     ///
-    /// Some players give only a web address. With the `http` feature, this
-    /// downloads it and returns [`Artwork::Bytes`]; without the feature, it
-    /// returns [`Artwork::Url`]. Just after a track change, some players
+    /// MPRIS players can give only a web address. With the `http` feature,
+    /// this downloads it and returns [`Artwork::Bytes`]; without the
+    /// feature, it returns [`Artwork::Url`]. Just after a track change, some players
     /// still give no artwork or the artwork of the previous track.
     pub fn artwork(&self) -> Result<Option<Artwork>> {
         let artwork = self.inner.artwork()?;
-        #[cfg(feature = "http")]
+        #[cfg(all(feature = "http", mpris))]
         if let Some(Artwork::Url(url)) = &artwork
             && http::is_web(url)
         {
