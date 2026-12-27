@@ -120,8 +120,9 @@ of the previous track, because they load the image after the title.
   uses the id of the app. For example, Safari plays through
   `com.apple.WebKit.GPU`, and its id is `com.apple.Safari`.
 - Before each read and each command, the library makes sure that the app is
-  still the now playing app (the same process). When another app is now the
-  now playing app, the library returns an error. The check and the command
+  still the now playing app (the same process). When another app or no app
+  is the now playing app, the library returns an error. The library also
+  returns an error when the app starts again. The check and the command
   run in two steps. If the app changes between them, the command goes to the
   new app.
 - The adapter tells only whether the app plays. Thus a stopped app shows as

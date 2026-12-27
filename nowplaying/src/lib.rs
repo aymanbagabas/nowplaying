@@ -68,7 +68,9 @@ impl Client {
         Ok(self.wrap(self.inner.players()?).collect())
     }
 
-    /// Returns the player that the operating system selects as current.
+    /// Returns the current player. Windows and macOS select it. MPRIS has no
+    /// current player, so the library selects the first player that plays,
+    /// else the first one that is paused, else the first one, in id order.
     pub fn current(&self) -> Result<Option<Player>> {
         let sessions = self.inner.players()?;
         let current = self.inner.current(&sessions)?;
@@ -161,9 +163,10 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 
 /// One media player, or one media session of an app.
 ///
-/// On macOS, a player works only while it is the now playing app. After
-/// another app becomes the now playing app, all calls except
-/// [`Player::is_current`] return [`Error::Platform`].
+/// On macOS, a player works only while its process is the now playing app.
+/// When another app or no app is the now playing app, or when the app
+/// starts again, the calls that read or control the player return
+/// [`Error::Platform`]. [`Player::is_current`] then returns `false`.
 pub struct Player {
     inner: platform::Player,
     id: String,
@@ -187,7 +190,8 @@ impl Player {
         self.inner.app()
     }
 
-    /// Asks the operating system whether this player is the current one now.
+    /// Tells whether this player is the current one now, with the same rules
+    /// as [`Client::current`].
     pub fn is_current(&self) -> Result<bool> {
         self.inner.is_current()
     }
