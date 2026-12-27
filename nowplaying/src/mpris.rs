@@ -8,7 +8,8 @@ use std::time::Duration;
 use zbus::{Connection, ObjectPath, OwnedVariant, Variant};
 
 use crate::{
-    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Result, Status,
+    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Repeat, Result,
+    Status,
 };
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
@@ -134,11 +135,24 @@ impl Player {
             .unwrap_or_default()
             .metadata;
         let position = props.get("Position").and_then(|v| micros(v));
+        // Shuffle, LoopStatus and Rate are optional in the specification.
+        let shuffle = props.get("Shuffle").and_then(|v| bool::try_from(&**v).ok());
+        let repeat = props
+            .get("LoopStatus")
+            .and_then(|v| String::try_from(&**v).ok())
+            .and_then(|s| parse_loop(&s));
+        let rate = props
+            .get("Rate")
+            .and_then(|v| f64::try_from(&**v).ok())
+            .filter(|r| r.is_finite() && *r != 0.0);
         Ok(Status {
             playback,
             metadata,
             position,
             capabilities,
+            shuffle,
+            repeat,
+            rate,
         })
     }
 
@@ -258,6 +272,15 @@ fn parse_status(status: &str) -> PlaybackStatus {
     }
 }
 
+fn parse_loop(status: &str) -> Option<Repeat> {
+    match status {
+        "None" => Some(Repeat::Off),
+        "Track" => Some(Repeat::Track),
+        "Playlist" => Some(Repeat::List),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct Parsed {
     metadata: Metadata,
@@ -281,17 +304,22 @@ fn parse_metadata(value: OwnedVariant) -> Parsed {
             .and_then(|v| String::try_from(unwrap(v)).ok())
             .filter(|s| !s.trim().is_empty())
     };
-    let list = |key: &str| {
-        let v = map.get(key)?;
-        let items = match unwrap(v) {
+    let items = |key: &str| -> Vec<String> {
+        let Some(v) = map.get(key) else {
+            return Vec::new();
+        };
+        let items: Vec<String> = match unwrap(v) {
             Variant::Array(array) => array
                 .inner()
                 .iter()
                 .filter_map(|item| String::try_from(unwrap(item)).ok())
-                .filter(|s| !s.trim().is_empty())
                 .collect(),
-            other => String::try_from(other).ok().into_iter().collect::<Vec<_>>(),
+            other => String::try_from(other).ok().into_iter().collect(),
         };
+        items.into_iter().filter(|s| !s.trim().is_empty()).collect()
+    };
+    let list = |key: &str| {
+        let items = items(key);
         (!items.is_empty()).then(|| items.join(", "))
     };
     let track = map.get("mpris:trackid").and_then(|v| match unwrap(v) {
@@ -319,6 +347,7 @@ fn parse_metadata(value: OwnedVariant) -> Parsed {
         art_url: art
             .clone()
             .filter(|url| strip_prefix(url, "data:").is_none()),
+        genres: items("xesam:genre"),
     };
     let track = track.filter(|t| t != NO_TRACK && ObjectPath::try_from(t.as_str()).is_ok());
     Parsed {
@@ -609,6 +638,31 @@ mod tests {
         for bad in ["/a%2Fb", "/a%00", "/a%4", "/a%zz"] {
             assert_eq!(path(bad), Some(Err(())), "{bad}");
         }
+    }
+
+    #[test]
+    fn genres_take_a_list_or_a_single_string() {
+        let genres = |value: Variant<'static>| {
+            let map = HashMap::from([("xesam:genre".to_owned(), value)]);
+            parse_metadata(OwnedVariant::try_from(Variant::from(map)).unwrap())
+                .metadata
+                .genres
+        };
+        assert_eq!(
+            genres(Variant::from(vec!["Rock", " ", "Jazz"])),
+            ["Rock", "Jazz"]
+        );
+        assert_eq!(genres(Variant::from("Pop")), ["Pop"]);
+        assert!(genres(Variant::from("")).is_empty());
+        assert!(genres(Variant::from(1i32)).is_empty());
+    }
+
+    #[test]
+    fn loop_status_maps_to_repeat() {
+        assert_eq!(parse_loop("None"), Some(Repeat::Off));
+        assert_eq!(parse_loop("Track"), Some(Repeat::Track));
+        assert_eq!(parse_loop("Playlist"), Some(Repeat::List));
+        assert_eq!(parse_loop("playlist"), None);
     }
 
     #[test]

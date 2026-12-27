@@ -302,6 +302,17 @@ pub struct Status {
     pub position: Option<Duration>,
     /// The commands that the player accepts now.
     pub capabilities: Capabilities,
+    /// Whether the player plays the tracks in random order. It is `None`
+    /// when the player does not give it. On macOS, album shuffle and track
+    /// shuffle both give `true`.
+    pub shuffle: Option<bool>,
+    /// What the player plays again at the end. It is `None` when the player
+    /// does not give it.
+    pub repeat: Option<Repeat>,
+    /// The playback rate, where 1.0 is normal speed. It is `None` when the
+    /// player does not give it, or gives 0, which some players do while
+    /// they are paused.
+    pub rate: Option<f64>,
 }
 
 /// Whether a player plays.
@@ -327,6 +338,27 @@ impl fmt::Display for PlaybackStatus {
     }
 }
 
+/// What a player plays again when it gets to the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    /// The player does not repeat.
+    Off,
+    /// The player plays the current track again.
+    Track,
+    /// The player plays the list, album, or queue again.
+    List,
+}
+
+impl fmt::Display for Repeat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Repeat::Off => "off",
+            Repeat::Track => "track",
+            Repeat::List => "list",
+        })
+    }
+}
+
 /// The track that a player has now. A field is `None` when the player does
 /// not give it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -345,6 +377,9 @@ pub struct Metadata {
     /// players give it; `data:` addresses are left out because of their
     /// size. Use [`Player::artwork`] to read the image.
     pub art_url: Option<String>,
+    /// The genres of the track. The list is empty when the player does not
+    /// give them. macOS gives at most one genre.
+    pub genres: Vec<String>,
 }
 
 /// The artwork of a track.

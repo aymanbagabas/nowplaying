@@ -30,7 +30,11 @@ now artwork > cover.jpg    the same, through a pipe
 ```
 
 Without `--player`, `now` uses the current player (see the platform notes).
-Positions and durations in the JSON output are in seconds.
+Positions and durations in the JSON output are in seconds. `repeat` is
+`off`, `track` or `list`, and `rate` is the playback speed, where 1 is normal
+speed. A value that the player does not give is `null`, and `genres` is an
+empty list. `rate` is also `null` when the player gives 0, which some
+players do while they are paused.
 
 `now artwork` writes the image to the file of `-o`, or to stdout when stdout
 is not a terminal. On a terminal, it refuses to write image data unless you

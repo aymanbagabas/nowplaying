@@ -18,7 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value};
 
 use crate::{
-    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Result, Status,
+    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Repeat, Result,
+    Status,
 };
 
 const DYLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/MediaRemoteAdapter"));
@@ -35,6 +36,8 @@ const STOP: i64 = 3;
 const NEXT: i64 = 4;
 const PREVIOUS: i64 = 5;
 const SEEK: i64 = 24;
+const SET_REPEAT: i64 = 25;
+const SET_SHUFFLE: i64 = 26;
 
 pub(crate) struct Client {
     adapter: Arc<Adapter>,
@@ -271,6 +274,28 @@ impl Info {
         self.map.get(key).and_then(Value::as_f64)
     }
 
+    /// Reads a shuffle or repeat mode. Apps that use `MPRemoteCommandCenter`
+    /// do not give `key`. They give the mode as an option of the enabled
+    /// command that sets it.
+    fn mode(&self, key: &str, command: i64, option: &str) -> Option<i64> {
+        self.map.get(key).and_then(Value::as_i64).or_else(|| {
+            self.commands()
+                .find(|c| c.get("id").and_then(Value::as_i64) == Some(command))
+                .filter(|c| c.get("enabled").and_then(Value::as_bool) == Some(true))?
+                .get("options")?
+                .get(format!("kMRMediaRemoteCommandInfo{option}"))?
+                .as_i64()
+        })
+    }
+
+    fn commands(&self) -> impl Iterator<Item = &Value> {
+        self.map
+            .get("supportedCommands")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    }
+
     fn micros(&self, key: &str) -> Option<i64> {
         self.number(key).map(|n| n as i64)
     }
@@ -305,6 +330,7 @@ impl Info {
                 .filter(|&n| n > 0),
             duration,
             art_url: None,
+            genres: self.text("genre").into_iter().collect(),
         };
         // Apps report the position only now and then, so while the app plays
         // the position moves on from the last report at the playback rate.
@@ -327,18 +353,28 @@ impl Info {
             metadata,
             position,
             capabilities: self.capabilities(),
+            // The raw MediaRemote modes: 1 is off, 2 and 3 are on.
+            shuffle: match self.mode("shuffleMode", SET_SHUFFLE, "ShuffleMode") {
+                Some(1) => Some(false),
+                Some(2 | 3) => Some(true),
+                _ => None,
+            },
+            repeat: match self.mode("repeatMode", SET_REPEAT, "RepeatMode") {
+                Some(1) => Some(Repeat::Off),
+                Some(2) => Some(Repeat::Track),
+                Some(3) => Some(Repeat::List),
+                _ => None,
+            },
+            // Apps give a rate of 0 while they are paused.
+            rate: self
+                .number("playbackRate")
+                .filter(|r| r.is_finite() && *r != 0.0),
         }
     }
 
     fn capabilities(&self) -> Capabilities {
         let mut enabled = Vec::new();
-        for command in self
-            .map
-            .get("supportedCommands")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
+        for command in self.commands() {
             if command.get("enabled").and_then(Value::as_bool) == Some(true)
                 && let Some(id) = command.get("id").and_then(Value::as_i64)
             {
@@ -506,6 +542,41 @@ mod tests {
             absurd.status(2_000 * SECOND).position,
             Some(Duration::from_secs(180))
         );
+    }
+
+    #[test]
+    fn status_reads_genre_shuffle_repeat_and_rate() {
+        let status = |json: &str| parse(json).status(0);
+        let full = status(
+            r#"{"processIdentifier":7,"genre":"Jazz","shuffleMode":3,
+                "repeatMode":2,"playbackRate":0.5}"#,
+        );
+        assert_eq!(full.metadata.genres, ["Jazz"]);
+        assert_eq!(full.shuffle, Some(true));
+        assert_eq!(full.repeat, Some(Repeat::Track));
+        assert_eq!(full.rate, Some(0.5));
+        let off = status(r#"{"processIdentifier":7,"genre":"","shuffleMode":1,"repeatMode":1}"#);
+        assert!(off.metadata.genres.is_empty());
+        assert_eq!(off.shuffle, Some(false));
+        assert_eq!(off.repeat, Some(Repeat::Off));
+        assert_eq!(off.rate, None);
+        let paused = status(r#"{"processIdentifier":7,"playbackRate":0}"#);
+        assert_eq!(paused.rate, None);
+        let albums = status(r#"{"processIdentifier":7,"shuffleMode":2,"repeatMode":3}"#);
+        assert_eq!(albums.shuffle, Some(true));
+        assert_eq!(albums.repeat, Some(Repeat::List));
+        let unknown = status(r#"{"processIdentifier":7,"shuffleMode":0,"repeatMode":9}"#);
+        assert_eq!(unknown.shuffle, None);
+        assert_eq!(unknown.repeat, None);
+        // Apps that use MPRemoteCommandCenter give the modes as command
+        // options, and only an enabled command counts.
+        let commands = status(
+            r#"{"processIdentifier":7,"supportedCommands":[
+                {"id":25,"enabled":true,"options":{"kMRMediaRemoteCommandInfoRepeatMode":3}},
+                {"id":26,"enabled":false,"options":{"kMRMediaRemoteCommandInfoShuffleMode":1}}]}"#,
+        );
+        assert_eq!(commands.repeat, Some(Repeat::List));
+        assert_eq!(commands.shuffle, None);
     }
 
     #[test]

@@ -227,6 +227,22 @@ fn status(player: &Player, json: bool) -> Result<()> {
         }
     }
     out!("{state}  ({})", player.id())?;
+    if !meta.genres.is_empty() {
+        out!("genres: {}", meta.genres.join(", "))?;
+    }
+    let mut modes = Vec::new();
+    if let Some(shuffle) = status.shuffle {
+        modes.push(format!("shuffle: {}", if shuffle { "on" } else { "off" }));
+    }
+    if let Some(repeat) = status.repeat {
+        modes.push(format!("repeat: {repeat}"));
+    }
+    if let Some(rate) = status.rate.filter(|&r| r != 1.0) {
+        modes.push(format!("rate: {rate}x"));
+    }
+    if !modes.is_empty() {
+        out!("{}", modes.join("  "))?;
+    }
     if let Some(url) = &meta.art_url {
         out!("art: {url}")?;
     }
@@ -288,11 +304,16 @@ struct JsonStatus<'a> {
     album: Option<&'a str>,
     album_artist: Option<&'a str>,
     track_number: Option<u32>,
+    genres: &'a [String],
     /// Seconds.
     position: Option<f64>,
     /// Seconds.
     duration: Option<f64>,
     art_url: Option<&'a str>,
+    shuffle: Option<bool>,
+    /// `off`, `track` or `list`.
+    repeat: Option<String>,
+    rate: Option<f64>,
     capabilities: JsonCapabilities,
 }
 
@@ -321,9 +342,13 @@ impl<'a> JsonStatus<'a> {
             album: meta.album.as_deref(),
             album_artist: meta.album_artist.as_deref(),
             track_number: meta.track_number,
+            genres: &meta.genres,
             position: status.position.map(|d| d.as_secs_f64()),
             duration: meta.duration.map(|d| d.as_secs_f64()),
             art_url: meta.art_url.as_deref(),
+            shuffle: status.shuffle,
+            repeat: status.repeat.map(|r| r.to_string()),
+            rate: status.rate,
             capabilities: JsonCapabilities {
                 play: caps.play,
                 pause: caps.pause,

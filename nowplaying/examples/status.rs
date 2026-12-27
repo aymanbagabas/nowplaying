@@ -24,7 +24,11 @@ fn main() -> nowplaying::Result<()> {
     println!("title:    {}", meta.title.as_deref().unwrap_or("-"));
     println!("artist:   {}", meta.artist.as_deref().unwrap_or("-"));
     println!("album:    {}", meta.album.as_deref().unwrap_or("-"));
+    println!("genres:   {}", meta.genres.join(", "));
     println!("position: {:?} of {:?}", status.position, meta.duration);
+    println!("shuffle:  {:?}", status.shuffle);
+    println!("repeat:   {:?}", status.repeat);
+    println!("rate:     {:?}", status.rate);
     println!("can seek: {}", status.capabilities.seek);
     match player.artwork()? {
         Some(Artwork::Bytes { mime, data }) => {
