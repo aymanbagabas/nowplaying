@@ -8,6 +8,7 @@
 //! The adapter sees and controls only the app that the system selects as the
 //! now playing app, so there is at most one player.
 
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::Arc;
@@ -42,7 +43,7 @@ pub(crate) struct Client {
 impl Client {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            adapter: Arc::new(Adapter::install(&std::env::temp_dir())?),
+            adapter: Arc::new(Adapter::install(&cache_dir()?)?),
         })
     }
 
@@ -292,7 +293,7 @@ impl Info {
             let updated = self.micros("timestampEpochMicros").unwrap_or(0);
             if playing && updated > 0 && now > updated {
                 let rate = self.number("playbackRate").unwrap_or(1.0);
-                position += ((now - updated) as f64 * rate) as i64;
+                position = position.saturating_add(((now - updated) as f64 * rate) as i64);
             }
             let position = Duration::from_micros(position.max(0) as u64);
             duration.map_or(position, |d| position.min(d))
@@ -356,6 +357,32 @@ impl Info {
         let declared = self.text("artworkMimeType");
         Ok(Some(Artwork::bytes(data, declared.as_deref())))
     }
+}
+
+/// The private cache directory of the user, which macOS makes with mode 0700.
+/// The library does not use `$TMPDIR`, because that can be a shared
+/// directory where another user can replace the adapter.
+fn cache_dir() -> Result<PathBuf> {
+    let mut buf = vec![0u8; 1024];
+    // SAFETY: `confstr` writes at most `buf.len()` bytes to `buf`.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_CACHE_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if len == 0 || len > buf.len() {
+        return Err(Error::Platform(
+            format!(
+                "cannot find the cache directory: {}",
+                std::io::Error::last_os_error()
+            )
+            .into(),
+        ));
+    }
+    buf.truncate(len - 1);
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(buf)))
 }
 
 fn process_name(pid: i64) -> Option<String> {
@@ -435,6 +462,15 @@ mod tests {
         // The position stops at the end of the track.
         let late = info.status(2_000 * SECOND);
         assert_eq!(late.position, Some(Duration::from_secs(180)));
+        // An absurd rate or position from the app does not overflow.
+        let absurd = parse(
+            r#"{"processIdentifier":7,"playing":true,"durationMicros":180000000,
+                "elapsedTimeMicros":1e19,"timestampEpochMicros":1000000000,"playbackRate":1e300}"#,
+        );
+        assert_eq!(
+            absurd.status(2_000 * SECOND).position,
+            Some(Duration::from_secs(180))
+        );
     }
 
     #[test]

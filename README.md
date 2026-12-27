@@ -105,8 +105,10 @@ of the previous track, because they load the image after the title.
   [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) Perl
   script with `/usr/bin/perl` for each read and each command.
 - The library contains the script and the adapter library. `Client::new`
-  writes them to a `nowplaying-<hash>` directory in the temporary directory
-  of the user, when they are not there already.
+  writes them to a `nowplaying-<hash>` directory in the private cache
+  directory of the user (`getconf DARWIN_USER_CACHE_DIR`), when they are not
+  there already. The library does not use `$TMPDIR`, because it can be a
+  shared directory.
 - To build the library, you must have the Xcode command line tools
   (`xcode-select --install`). The build compiles the adapter with
   `xcrun clang`.
