@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
@@ -188,16 +189,18 @@ impl Adapter {
 }
 
 /// Writes `data` to `path` when the file does not already hold it. The data
-/// goes to a temporary file first, so another process never sees a partial
-/// file.
+/// goes to a temporary file first, so another process or thread never sees a
+/// partial file.
 fn write_once(path: &Path, data: &[u8]) -> Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     if std::fs::read(path).is_ok_and(|old| old == data) {
         return Ok(());
     }
     let failed = |err: std::io::Error| Error::Platform(format!("{}: {err}", path.display()).into());
     std::fs::create_dir_all(path.parent().expect("path has a parent")).map_err(failed)?;
     let name = path.file_name().expect("path has a name").to_string_lossy();
-    let temp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_file_name(format!(".{name}.{}.{id}.tmp", std::process::id()));
     std::fs::write(&temp, data)
         .and_then(|()| std::fs::rename(&temp, path))
         .inspect_err(|_| {
@@ -372,6 +375,23 @@ mod tests {
 
     fn parse(json: &str) -> Info {
         Info::parse(json).unwrap().unwrap()
+    }
+
+    #[test]
+    fn threads_install_the_same_file() {
+        let dir = std::env::temp_dir().join(format!("nowplaying-test-{}", std::process::id()));
+        let path = dir.join("file");
+        let threads: Vec<_> = (0..16)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || write_once(&path, b"data"))
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap().unwrap();
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"data");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
