@@ -63,7 +63,8 @@ Run the example with `cargo run -p nowplaying --example status`.
 `Player::artwork` returns `Artwork::Bytes` with the image data and its type,
 or `Artwork::Url` with an address that the library cannot read. Windows and
 macOS give the image data. MPRIS players give an address: the library reads
-`file://` and `data:` addresses, and `Metadata::art_url` shows the address.
+`file://` and `data:` addresses. `Metadata::art_url` shows the address, but
+not a `data:` address.
 
 Turn on the `http` feature to download web addresses. Only MPRIS players give
 them, so on Windows and macOS the feature adds no dependencies, and the proxy

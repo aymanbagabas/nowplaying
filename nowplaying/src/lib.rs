@@ -204,9 +204,10 @@ impl Player {
     /// Reads the artwork of the current track, or `None` when the player
     /// gives none.
     ///
-    /// MPRIS players can give only a web address. With the `http` feature,
-    /// this downloads it and returns [`Artwork::Bytes`]; without the
-    /// feature, it returns [`Artwork::Url`]. Just after a track change, some players
+    /// MPRIS players give an address. The library reads `file:` and `data:`
+    /// addresses and returns [`Artwork::Bytes`]. With the `http` feature, it
+    /// also downloads `http` and `https` addresses. It returns other
+    /// addresses as [`Artwork::Url`]. Just after a track change, some players
     /// still give no artwork or the artwork of the previous track.
     pub fn artwork(&self) -> Result<Option<Artwork>> {
         let artwork = self.inner.artwork()?;
