@@ -142,11 +142,30 @@ impl Adapter {
     /// hash in the directory name keeps versions of the library apart.
     fn install(dir: &Path) -> Result<Self> {
         let dir = dir.join(format!("nowplaying-{HASH}"));
-        let framework = dir.join("MediaRemoteAdapter.framework");
-        let script = dir.join("mediaremote-adapter.pl");
-        write_once(&framework.join("MediaRemoteAdapter"), DYLIB)?;
-        write_once(&script, SCRIPT.as_bytes())?;
-        Ok(Self { script, framework })
+        let adapter = Self {
+            framework: dir.join("MediaRemoteAdapter.framework"),
+            script: dir.join("mediaremote-adapter.pl"),
+        };
+        adapter.write()?;
+        Ok(adapter)
+    }
+
+    fn write(&self) -> Result<()> {
+        write_once(&self.framework.join("MediaRemoteAdapter"), DYLIB)?;
+        write_once(&self.script, SCRIPT.as_bytes())
+    }
+
+    /// Writes the adapter again when a file is gone or has the wrong size,
+    /// for example after a cleanup tool emptied the cache directory. The
+    /// size check is cheap, so it runs before each call.
+    fn repair(&self) -> Result<()> {
+        let size = |path: &Path| std::fs::metadata(path).map(|m| m.len()).ok();
+        if size(&self.framework.join("MediaRemoteAdapter")) != Some(DYLIB.len() as u64)
+            || size(&self.script) != Some(SCRIPT.len() as u64)
+        {
+            self.write()?;
+        }
+        Ok(())
     }
 
     /// Reads the now playing app, or `None` when there is none.
@@ -161,6 +180,7 @@ impl Adapter {
     /// Runs an adapter function and returns its output. `name` is the
     /// command that `Error::Rejected` reports.
     fn run(&self, args: &[&str], name: &'static str) -> Result<String> {
+        self.repair()?;
         let output = Process::new("/usr/bin/perl")
             .arg(&self.script)
             .arg(&self.framework)
@@ -418,6 +438,21 @@ mod tests {
             thread.join().unwrap().unwrap();
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"data");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn deleted_files_are_written_again() {
+        let dir = std::env::temp_dir().join(format!("nowplaying-repair-{}", std::process::id()));
+        let adapter = Adapter::install(&dir).unwrap();
+        std::fs::remove_file(&adapter.script).unwrap();
+        std::fs::write(adapter.framework.join("MediaRemoteAdapter"), b"").unwrap();
+        adapter.repair().unwrap();
+        assert_eq!(std::fs::read(&adapter.script).unwrap(), SCRIPT.as_bytes());
+        assert_eq!(
+            std::fs::read(adapter.framework.join("MediaRemoteAdapter")).unwrap(),
+            DYLIB
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

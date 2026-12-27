@@ -121,8 +121,9 @@ of the previous track, because they load the image after the title.
   `com.apple.WebKit.GPU`, and its id is `com.apple.Safari`.
 - Before each read and each command, the library makes sure that the app is
   still the now playing app (the same process). When another app is now the
-  now playing app, the library returns an error. It does not send the command
-  to the other app.
+  now playing app, the library returns an error. The check and the command
+  run in two steps. If the app changes between them, the command goes to the
+  new app.
 - The adapter tells only whether the app plays. Thus a stopped app shows as
   `paused`, and the library never reports `stopped`.
 - The adapter refuses a command that the app does not support or that it

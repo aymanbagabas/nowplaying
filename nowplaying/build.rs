@@ -47,6 +47,12 @@ fn build_adapter() {
         .args(["-framework", "AppKit"])
         .args(["-framework", "UniformTypeIdentifiers"])
         .args(&sources)
+        // Without a fixed install name, the dylib holds the absolute output
+        // path, so the content hash would change with the build directory.
+        .args([
+            "-install_name",
+            "@rpath/MediaRemoteAdapter.framework/MediaRemoteAdapter",
+        ])
         .arg("-o")
         .arg(&out);
     run(

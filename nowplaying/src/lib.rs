@@ -1,5 +1,7 @@
 //! Read and control the media players that the operating system knows about.
 //!
+//! On macOS, the library sees and controls only the now playing app.
+//!
 //! ```no_run
 //! let client = nowplaying::Client::new()?;
 //! if let Some(player) = client.current()? {
@@ -60,7 +62,8 @@ impl Client {
         ClientBuilder::default()
     }
 
-    /// Returns all players that the operating system reports.
+    /// Returns all players that the operating system reports. On macOS, this
+    /// is at most one player: the now playing app.
     pub fn players(&self) -> Result<Vec<Player>> {
         Ok(self.wrap(self.inner.players()?).collect())
     }
@@ -157,6 +160,10 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 }
 
 /// One media player, or one media session of an app.
+///
+/// On macOS, a player works only while it is the now playing app. After
+/// another app becomes the now playing app, all calls except
+/// [`Player::is_current`] return [`Error::Platform`].
 pub struct Player {
     inner: platform::Player,
     id: String,
@@ -167,7 +174,10 @@ pub struct Player {
 impl Player {
     /// A unique identifier, for example `Spotify.exe` or `chrome.exe#2` on
     /// Windows, the MPRIS bus name without its prefix, such as `vlc`, or the
-    /// bundle identifier on macOS, such as `com.spotify.client`.
+    /// bundle identifier of the app on macOS, such as `com.spotify.client`.
+    /// On macOS, an app that plays through a helper process gets the
+    /// identifier of the app, and a process without a bundle gets its
+    /// process name.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -272,6 +282,7 @@ pub struct Status {
 pub enum PlaybackStatus {
     Playing,
     Paused,
+    /// macOS never reports this state. A stopped app shows as paused.
     Stopped,
     #[default]
     Unknown,
