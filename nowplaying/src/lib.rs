@@ -204,11 +204,12 @@ impl Player {
     /// Reads the artwork of the current track, or `None` when the player
     /// gives none.
     ///
-    /// MPRIS players give an address. The library reads `file:` and `data:`
-    /// addresses and returns [`Artwork::Bytes`]. With the `http` feature, it
-    /// also downloads `http` and `https` addresses. It returns other
-    /// addresses as [`Artwork::Url`]. Just after a track change, some players
-    /// still give no artwork or the artwork of the previous track.
+    /// MPRIS players give an address. The library reads local files (absolute
+    /// paths, and `file:` addresses with no host or with `localhost`) and
+    /// `data:` addresses, and returns [`Artwork::Bytes`]. With the `http`
+    /// feature, it also downloads `http` and `https` addresses. It returns
+    /// other addresses as [`Artwork::Url`]. Just after a track change, some
+    /// players still give no artwork or the artwork of the previous track.
     pub fn artwork(&self) -> Result<Option<Artwork>> {
         let artwork = self.inner.artwork()?;
         #[cfg(all(feature = "http", mpris))]
@@ -325,8 +326,9 @@ pub enum Artwork {
     /// The image data. `mime` is the image type, such as `image/png`, when
     /// it is known.
     Bytes { mime: Option<String>, data: Vec<u8> },
-    /// An address that the library cannot read without the `http` feature,
-    /// or that has a scheme that it does not know.
+    /// An address that the library does not read: a web address without the
+    /// `http` feature, a `file:` address on another host, a relative path, or
+    /// an address with a scheme that the library does not know.
     Url(String),
 }
 
