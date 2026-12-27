@@ -365,7 +365,10 @@ impl Info {
                 Some(3) => Some(Repeat::List),
                 _ => None,
             },
-            rate: self.number("playbackRate").filter(|r| r.is_finite()),
+            // Apps give a rate of 0 while they are paused.
+            rate: self
+                .number("playbackRate")
+                .filter(|r| r.is_finite() && *r != 0.0),
         }
     }
 
@@ -557,6 +560,8 @@ mod tests {
         assert_eq!(off.shuffle, Some(false));
         assert_eq!(off.repeat, Some(Repeat::Off));
         assert_eq!(off.rate, None);
+        let paused = status(r#"{"processIdentifier":7,"playbackRate":0}"#);
+        assert_eq!(paused.rate, None);
         let albums = status(r#"{"processIdentifier":7,"shuffleMode":2,"repeatMode":3}"#);
         assert_eq!(albums.shuffle, Some(true));
         assert_eq!(albums.repeat, Some(Repeat::List));

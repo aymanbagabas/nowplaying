@@ -310,7 +310,8 @@ pub struct Status {
     /// does not give it.
     pub repeat: Option<Repeat>,
     /// The playback rate, where 1.0 is normal speed. It is `None` when the
-    /// player does not give it.
+    /// player does not give it, or gives 0, which some players do while
+    /// they are paused.
     pub rate: Option<f64>,
 }
 

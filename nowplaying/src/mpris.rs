@@ -144,7 +144,7 @@ impl Player {
         let rate = props
             .get("Rate")
             .and_then(|v| f64::try_from(&**v).ok())
-            .filter(|r| r.is_finite());
+            .filter(|r| r.is_finite() && *r != 0.0);
         Ok(Status {
             playback,
             metadata,

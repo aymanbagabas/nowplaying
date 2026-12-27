@@ -203,7 +203,7 @@ impl Player {
             },
             shuffle,
             repeat,
-            rate: reported_rate.filter(|r| r.is_finite()),
+            rate: reported_rate.filter(|r| r.is_finite() && *r != 0.0),
         })
     }
 
