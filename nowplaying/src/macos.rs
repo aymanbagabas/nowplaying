@@ -1,0 +1,543 @@
+//! The macOS backend, over the private MediaRemote framework.
+//!
+//! Since macOS 15.4, only entitled processes can use MediaRemote. One of them
+//! is `/usr/bin/perl`, so this backend runs the
+//! [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) Perl
+//! script, which loads the adapter dylib into Perl and prints JSON.
+//!
+//! The adapter sees and controls only the app that the system selects as the
+//! now playing app, so there is at most one player.
+
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
+use std::process::Command as Process;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Map, Value};
+
+use crate::{
+    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Result, Status,
+};
+
+const DYLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/MediaRemoteAdapter"));
+const SCRIPT: &str = include_str!("../mediaremote-adapter/bin/mediaremote-adapter.pl");
+/// A hash of `DYLIB` and `SCRIPT`, from build.rs.
+const HASH: &str = env!("NOWPLAYING_ADAPTER_HASH");
+
+/// The `MRCommand` ids that the adapter's `send` takes and that
+/// `supportedCommands` reports.
+const PLAY: i64 = 0;
+const PAUSE: i64 = 1;
+const TOGGLE: i64 = 2;
+const STOP: i64 = 3;
+const NEXT: i64 = 4;
+const PREVIOUS: i64 = 5;
+const SEEK: i64 = 24;
+
+pub(crate) struct Client {
+    adapter: Arc<Adapter>,
+}
+
+impl Client {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            adapter: Arc::new(Adapter::install(&cache_dir()?)?),
+        })
+    }
+
+    pub fn players(&self) -> Result<Vec<Player>> {
+        let Some(info) = self.adapter.get(false)? else {
+            return Ok(Vec::new());
+        };
+        Ok(vec![Player {
+            app: info.app(),
+            pid: info.pid,
+            adapter: self.adapter.clone(),
+        }])
+    }
+
+    /// The only player is the now playing app.
+    pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
+        Ok((!players.is_empty()).then_some(0))
+    }
+}
+
+pub(crate) struct Player {
+    app: String,
+    /// The process of the app. It tells this player from a later now playing
+    /// app, even from another instance of the same app.
+    pid: i64,
+    adapter: Arc<Adapter>,
+}
+
+impl Player {
+    pub fn app(&self) -> &str {
+        &self.app
+    }
+
+    pub fn is_current(&self) -> Result<bool> {
+        Ok(self
+            .adapter
+            .get(false)?
+            .is_some_and(|info| info.pid == self.pid))
+    }
+
+    pub fn status(&self) -> Result<Status> {
+        Ok(self.read(false)?.status(now_micros()))
+    }
+
+    pub fn artwork(&self) -> Result<Option<Artwork>> {
+        self.read(true)?.artwork()
+    }
+
+    pub fn command(&self, command: Command) -> Result<()> {
+        let id = match command {
+            Command::Play => PLAY,
+            Command::Pause => PAUSE,
+            Command::Toggle => TOGGLE,
+            Command::Stop => STOP,
+            Command::Next => NEXT,
+            Command::Previous => PREVIOUS,
+        };
+        self.read(false)?;
+        // The adapter checks that the app supports the command.
+        self.adapter
+            .run(&["send", &id.to_string()], command.name())?;
+        Ok(())
+    }
+
+    pub fn set_position(&self, position: Duration) -> Result<()> {
+        // The adapter sends a seek without a check, so check here.
+        if !self.read(false)?.status(now_micros()).capabilities.seek {
+            return Err(Error::Rejected("seek"));
+        }
+        let micros = position.as_micros().min(i64::MAX as u128).to_string();
+        self.adapter.run(&["seek", &micros], "seek")?;
+        Ok(())
+    }
+
+    /// Reads the now playing app, which must still be this player: the
+    /// adapter can only act on the now playing app, and a command must not
+    /// go to another app.
+    fn read(&self, artwork: bool) -> Result<Info> {
+        match self.adapter.get(artwork)? {
+            Some(info) if info.pid == self.pid => Ok(info),
+            _ => Err(Error::Platform(
+                format!("{} is no longer the now playing app", self.app).into(),
+            )),
+        }
+    }
+}
+
+/// The extracted adapter.
+struct Adapter {
+    script: PathBuf,
+    framework: PathBuf,
+}
+
+impl Adapter {
+    /// Writes the adapter to `dir`, unless an earlier client did so. The
+    /// hash in the directory name keeps versions of the library apart.
+    fn install(dir: &Path) -> Result<Self> {
+        let dir = dir.join(format!("nowplaying-{HASH}"));
+        let adapter = Self {
+            framework: dir.join("MediaRemoteAdapter.framework"),
+            script: dir.join("mediaremote-adapter.pl"),
+        };
+        adapter.write()?;
+        Ok(adapter)
+    }
+
+    fn write(&self) -> Result<()> {
+        write_once(&self.framework.join("MediaRemoteAdapter"), DYLIB)?;
+        write_once(&self.script, SCRIPT.as_bytes())
+    }
+
+    /// Writes the adapter again when a file is gone or has the wrong size,
+    /// for example after a cleanup tool emptied the cache directory. The
+    /// size check is cheap, so it runs before each call.
+    fn repair(&self) -> Result<()> {
+        let size = |path: &Path| std::fs::metadata(path).map(|m| m.len()).ok();
+        if size(&self.framework.join("MediaRemoteAdapter")) != Some(DYLIB.len() as u64)
+            || size(&self.script) != Some(SCRIPT.len() as u64)
+        {
+            self.write()?;
+        }
+        Ok(())
+    }
+
+    /// Reads the now playing app, or `None` when there is none.
+    fn get(&self, artwork: bool) -> Result<Option<Info>> {
+        let mut args = vec!["get", "--micros", "--allow-missing-title"];
+        if !artwork {
+            args.push("--no-artwork");
+        }
+        Info::parse(&self.run(&args, "get")?)
+    }
+
+    /// Runs an adapter function and returns its output. `name` is the
+    /// command that `Error::Rejected` reports.
+    fn run(&self, args: &[&str], name: &'static str) -> Result<String> {
+        self.repair()?;
+        let output = Process::new("/usr/bin/perl")
+            .arg(&self.script)
+            .arg(&self.framework)
+            .args(args)
+            // The adapter takes its options from the environment, and Perl
+            // reads settings such as PERL5OPT from it, so give it none.
+            .env_clear()
+            .output()
+            .map_err(|err| Error::Platform(format!("cannot run /usr/bin/perl: {err}").into()))?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            if stderr.contains("is not supported by") || stderr.contains("is disabled with") {
+                return Err(Error::Rejected(name));
+            }
+            return Err(Error::Platform(
+                format!(
+                    "mediaremote-adapter {} failed ({}): {}",
+                    args[0],
+                    output.status,
+                    stderr.trim()
+                )
+                .into(),
+            ));
+        }
+        String::from_utf8(output.stdout).map_err(|err| Error::Platform(Box::new(err)))
+    }
+}
+
+/// Writes `data` to `path` when the file does not already hold it. The data
+/// goes to a temporary file first, so another process or thread never sees a
+/// partial file.
+fn write_once(path: &Path, data: &[u8]) -> Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if std::fs::read(path).is_ok_and(|old| old == data) {
+        return Ok(());
+    }
+    let failed = |err: std::io::Error| Error::Platform(format!("{}: {err}", path.display()).into());
+    std::fs::create_dir_all(path.parent().expect("path has a parent")).map_err(failed)?;
+    let name = path.file_name().expect("path has a name").to_string_lossy();
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_file_name(format!(".{name}.{}.{id}.tmp", std::process::id()));
+    std::fs::write(&temp, data)
+        .and_then(|()| std::fs::rename(&temp, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&temp);
+        })
+        .map_err(failed)
+}
+
+fn now_micros() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as i64)
+}
+
+/// The now playing information that `get --micros` prints.
+struct Info {
+    pid: i64,
+    map: Map<String, Value>,
+}
+
+impl Info {
+    fn parse(json: &str) -> Result<Option<Self>> {
+        let invalid = |what: &str| {
+            Error::Platform(format!("mediaremote-adapter printed {what}: {}", json.trim()).into())
+        };
+        let map = match serde_json::from_str(json).map_err(|_| invalid("invalid JSON"))? {
+            Value::Null => return Ok(None),
+            Value::Object(map) => map,
+            _ => return Err(invalid("unexpected JSON")),
+        };
+        let pid = map
+            .get("processIdentifier")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| invalid("no process identifier"))?;
+        Ok(Some(Self { pid, map }))
+    }
+
+    fn text(&self, key: &str) -> Option<String> {
+        self.map
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+    }
+
+    fn number(&self, key: &str) -> Option<f64> {
+        self.map.get(key).and_then(Value::as_f64)
+    }
+
+    fn micros(&self, key: &str) -> Option<i64> {
+        self.number(key).map(|n| n as i64)
+    }
+
+    /// The bundle identifier, such as `com.spotify.client`. An app that
+    /// plays through a helper, such as Safari through `com.apple.WebKit.GPU`,
+    /// gets the identifier of the app. A process without a bundle, such as a
+    /// command line tool, gets its process name.
+    fn app(&self) -> String {
+        self.text("parentApplicationBundleIdentifier")
+            .or_else(|| self.text("bundleIdentifier"))
+            .or_else(|| process_name(self.pid))
+            .unwrap_or_else(|| format!("pid {}", self.pid))
+    }
+
+    /// MediaRemote has a stopped state, but the adapter reports only whether
+    /// the app plays, so a stopped app shows as paused.
+    fn status(&self, now: i64) -> Status {
+        let playing = self.map.get("playing").and_then(Value::as_bool) == Some(true);
+        let duration = self
+            .micros("durationMicros")
+            .filter(|&n| n > 0)
+            .map(|n| Duration::from_micros(n as u64));
+        let metadata = Metadata {
+            title: self.text("title"),
+            artist: self.text("artist"),
+            album: self.text("album"),
+            album_artist: None,
+            track_number: self
+                .number("trackNumber")
+                .map(|n| n as u32)
+                .filter(|&n| n > 0),
+            duration,
+            art_url: None,
+        };
+        // Apps report the position only now and then, so while the app plays
+        // the position moves on from the last report at the playback rate.
+        let position = self.micros("elapsedTimeMicros").map(|elapsed| {
+            let mut position = elapsed;
+            let updated = self.micros("timestampEpochMicros").unwrap_or(0);
+            if playing && updated > 0 && now > updated {
+                let rate = self.number("playbackRate").unwrap_or(1.0);
+                position = position.saturating_add(((now - updated) as f64 * rate) as i64);
+            }
+            let position = Duration::from_micros(position.max(0) as u64);
+            duration.map_or(position, |d| position.min(d))
+        });
+        Status {
+            playback: if playing {
+                PlaybackStatus::Playing
+            } else {
+                PlaybackStatus::Paused
+            },
+            metadata,
+            position,
+            capabilities: self.capabilities(),
+        }
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        let mut enabled = Vec::new();
+        for command in self
+            .map
+            .get("supportedCommands")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if command.get("enabled").and_then(Value::as_bool) == Some(true)
+                && let Some(id) = command.get("id").and_then(Value::as_i64)
+            {
+                enabled.push(id);
+            }
+        }
+        let can = |id| enabled.contains(&id);
+        Capabilities {
+            play: can(PLAY),
+            pause: can(PAUSE),
+            toggle: can(TOGGLE),
+            stop: can(STOP),
+            next: can(NEXT),
+            previous: can(PREVIOUS),
+            seek: can(SEEK),
+        }
+    }
+
+    fn artwork(&self) -> Result<Option<Artwork>> {
+        use base64::Engine;
+
+        let Some(encoded) = self.text("artworkData") else {
+            return Ok(None);
+        };
+        if encoded.len() as u64 / 4 * 3 > MAX_ARTWORK {
+            return Err(Error::Artwork(
+                format!("the artwork is too large ({} base64 bytes)", encoded.len()).into(),
+            ));
+        }
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|err| Error::Artwork(Box::new(err)))?;
+        if data.is_empty() {
+            return Ok(None);
+        }
+        let declared = self.text("artworkMimeType");
+        Ok(Some(Artwork::bytes(data, declared.as_deref())))
+    }
+}
+
+/// The private cache directory of the user, which macOS makes with mode 0700.
+/// The library does not use `$TMPDIR`, because that can be a shared
+/// directory where another user can replace the adapter.
+fn cache_dir() -> Result<PathBuf> {
+    let mut buf = vec![0u8; 1024];
+    // SAFETY: `confstr` writes at most `buf.len()` bytes to `buf`.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_CACHE_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if len == 0 || len > buf.len() {
+        return Err(Error::Platform(
+            format!(
+                "cannot find the cache directory: {}",
+                std::io::Error::last_os_error()
+            )
+            .into(),
+        ));
+    }
+    buf.truncate(len - 1);
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
+fn process_name(pid: i64) -> Option<String> {
+    let pid = i32::try_from(pid).ok()?;
+    let mut buf = [0u8; 256];
+    // SAFETY: `proc_name` writes at most `buf.len()` bytes to `buf`.
+    let len = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    let name = String::from_utf8_lossy(buf.get(..usize::try_from(len).ok()?)?);
+    (!name.is_empty()).then(|| name.into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: i64 = 1_000_000;
+
+    fn parse(json: &str) -> Info {
+        Info::parse(json).unwrap().unwrap()
+    }
+
+    #[test]
+    fn threads_install_the_same_file() {
+        let dir = std::env::temp_dir().join(format!("nowplaying-test-{}", std::process::id()));
+        let path = dir.join("file");
+        let threads: Vec<_> = (0..16)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || write_once(&path, b"data"))
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap().unwrap();
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"data");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn deleted_files_are_written_again() {
+        let dir = std::env::temp_dir().join(format!("nowplaying-repair-{}", std::process::id()));
+        let adapter = Adapter::install(&dir).unwrap();
+        std::fs::remove_file(&adapter.script).unwrap();
+        std::fs::write(adapter.framework.join("MediaRemoteAdapter"), b"").unwrap();
+        adapter.repair().unwrap();
+        assert_eq!(std::fs::read(&adapter.script).unwrap(), SCRIPT.as_bytes());
+        assert_eq!(
+            std::fs::read(adapter.framework.join("MediaRemoteAdapter")).unwrap(),
+            DYLIB
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn null_means_no_player() {
+        assert!(Info::parse("null\n").unwrap().is_none());
+        assert!(Info::parse("{}").is_err());
+    }
+
+    #[test]
+    fn status_moves_the_position_on_while_playing() {
+        let info = parse(
+            r#"{"processIdentifier":7,"bundleIdentifier":"com.example.player",
+                "title":"Song","artist":"Artist","album":"","trackNumber":3,
+                "durationMicros":180000000,"elapsedTimeMicros":60000000,
+                "timestampEpochMicros":1000000000,"playbackRate":2,"playing":true,
+                "supportedCommands":[{"id":0,"name":"Play","enabled":true},
+                    {"id":1,"name":"Pause","enabled":false},
+                    {"id":24,"name":"SeekToPlaybackPosition","enabled":true,"options":{}}]}"#,
+        );
+        assert_eq!(info.app(), "com.example.player");
+        let helper = parse(
+            r#"{"processIdentifier":7,"bundleIdentifier":"com.apple.WebKit.GPU",
+                "parentApplicationBundleIdentifier":"com.apple.Safari"}"#,
+        );
+        assert_eq!(helper.app(), "com.apple.Safari");
+        let status = info.status(1_000 * SECOND + 10 * SECOND);
+        assert_eq!(status.playback, PlaybackStatus::Playing);
+        assert_eq!(status.position, Some(Duration::from_secs(80)));
+        assert_eq!(status.metadata.title.as_deref(), Some("Song"));
+        assert_eq!(status.metadata.album, None);
+        assert_eq!(status.metadata.track_number, Some(3));
+        assert_eq!(status.metadata.duration, Some(Duration::from_secs(180)));
+        assert_eq!(
+            status.capabilities,
+            Capabilities {
+                play: true,
+                seek: true,
+                ..Default::default()
+            }
+        );
+        // The position stops at the end of the track.
+        let late = info.status(2_000 * SECOND);
+        assert_eq!(late.position, Some(Duration::from_secs(180)));
+        // An absurd rate or position from the app does not overflow.
+        let absurd = parse(
+            r#"{"processIdentifier":7,"playing":true,"durationMicros":180000000,
+                "elapsedTimeMicros":1e19,"timestampEpochMicros":1000000000,"playbackRate":1e300}"#,
+        );
+        assert_eq!(
+            absurd.status(2_000 * SECOND).position,
+            Some(Duration::from_secs(180))
+        );
+    }
+
+    #[test]
+    fn paused_status_keeps_the_reported_position() {
+        let info = parse(
+            r#"{"processIdentifier":7,"playing":false,"elapsedTimeMicros":5000000,
+                "timestampEpochMicros":1000000000}"#,
+        );
+        let status = info.status(2_000 * SECOND);
+        assert_eq!(status.playback, PlaybackStatus::Paused);
+        assert_eq!(status.position, Some(Duration::from_secs(5)));
+        assert_eq!(status.capabilities, Capabilities::default());
+    }
+
+    #[test]
+    fn artwork_comes_from_base64_data() {
+        let info = parse(
+            r#"{"processIdentifier":7,"playing":true,
+                "artworkData":"iVBORw0=","artworkMimeType":"image/jpeg"}"#,
+        );
+        assert_eq!(
+            info.artwork().unwrap(),
+            Some(Artwork::Bytes {
+                mime: Some("image/png".into()),
+                data: vec![0x89, b'P', b'N', b'G', 0x0D],
+            })
+        );
+        assert_eq!(parse(r#"{"processIdentifier":7}"#).artwork().unwrap(), None);
+        assert!(
+            parse(r#"{"processIdentifier":7,"artworkData":"%%%"}"#)
+                .artwork()
+                .is_err()
+        );
+    }
+}

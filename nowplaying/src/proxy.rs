@@ -33,7 +33,9 @@ impl Proxy {
     /// Parses a proxy address of the form `scheme://user:password@host:port`.
     ///
     /// The scheme is `http` (the default), `https`, `socks4`, `socks4a`,
-    /// `socks5` or `socks`. Percent-encode the user name and the password.
+    /// `socks5`, `socks` (the same as `socks5`) or `socks5h`, where the proxy
+    /// finds the IP address of the host. Percent-encode the user name and the
+    /// password.
     pub fn new(url: &str) -> Result<Self> {
         Ok(Self {
             #[cfg(mpris)]

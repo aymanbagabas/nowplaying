@@ -1,5 +1,11 @@
 //! Read and control the media players that the operating system knows about.
 //!
+//! On macOS, the library sees and controls only the now playing app.
+//!
+//! The `http` feature downloads artwork that MPRIS players give as a web
+//! address, and adds `Proxy` and `ClientBuilder::proxy`. It is off by
+//! default.
+//!
 //! ```no_run
 //! let client = nowplaying::Client::new()?;
 //! if let Some(player) = client.current()? {
@@ -10,8 +16,9 @@
 //! # Ok::<(), nowplaying::Error>(())
 //! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 // Without a backend, the shared code that backends call is unused.
-#![cfg_attr(not(any(windows, mpris)), allow(dead_code))]
+#![cfg_attr(not(any(windows, mpris, target_os = "macos")), allow(dead_code))]
 
 use std::fmt;
 use std::time::Duration;
@@ -24,7 +31,11 @@ mod platform;
 #[path = "mpris.rs"]
 mod platform;
 
-#[cfg(not(any(windows, mpris)))]
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod platform;
+
+#[cfg(not(any(windows, mpris, target_os = "macos")))]
 #[path = "unsupported.rs"]
 mod platform;
 
@@ -34,6 +45,7 @@ mod http;
 #[cfg(feature = "http")]
 mod proxy;
 #[cfg(feature = "http")]
+#[cfg_attr(docsrs, doc(cfg(feature = "http")))]
 pub use proxy::Proxy;
 /// The largest artwork that the library reads, in bytes.
 const MAX_ARTWORK: u64 = 32 << 20;
@@ -52,16 +64,20 @@ impl Client {
         Self::builder().build()
     }
 
+    /// Starts a [`ClientBuilder`] to connect with other settings.
     pub fn builder() -> ClientBuilder {
         ClientBuilder::default()
     }
 
-    /// Returns all players that the operating system reports.
+    /// Returns all players that the operating system reports. On macOS, this
+    /// is at most one player: the now playing app.
     pub fn players(&self) -> Result<Vec<Player>> {
         Ok(self.wrap(self.inner.players()?).collect())
     }
 
-    /// Returns the player that the operating system selects as current.
+    /// Returns the current player. Windows and macOS select it. MPRIS has no
+    /// current player, so the library selects the first player that plays,
+    /// else the first one that is paused, else the first one, in id order.
     pub fn current(&self) -> Result<Option<Player>> {
         let sessions = self.inner.players()?;
         let current = self.inner.current(&sessions)?;
@@ -100,13 +116,15 @@ pub struct ClientBuilder {
 impl ClientBuilder {
     /// Sends artwork downloads through `proxy`. Only MPRIS players give
     /// artwork as a web address, so on Windows and macOS the proxy has no
-    /// effect.
+    /// effect. Needs the `http` feature.
     #[cfg(feature = "http")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http")))]
     pub fn proxy(mut self, proxy: Proxy) -> Self {
         self.proxy = Some(proxy);
         self
     }
 
+    /// Connects to the media player service of the operating system.
     pub fn build(self) -> Result<Client> {
         #[cfg(all(feature = "http", not(mpris)))]
         let _ = self.proxy;
@@ -153,6 +171,11 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 }
 
 /// One media player, or one media session of an app.
+///
+/// On macOS, a player works only while its process is the now playing app.
+/// When another app or no app is the now playing app, or when the app
+/// starts again, the calls that read or control the player return
+/// [`Error::Platform`]. [`Player::is_current`] then returns `false`.
 pub struct Player {
     inner: platform::Player,
     id: String,
@@ -162,7 +185,11 @@ pub struct Player {
 
 impl Player {
     /// A unique identifier, for example `Spotify.exe` or `chrome.exe#2` on
-    /// Windows, or the MPRIS bus name without its prefix, such as `vlc`.
+    /// Windows, the MPRIS bus name without its prefix, such as `vlc`, or the
+    /// bundle identifier of the app on macOS, such as `com.spotify.client`.
+    /// On macOS, an app that plays through a helper process gets the
+    /// identifier of the app, and a process without a bundle gets its
+    /// process name.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -172,7 +199,8 @@ impl Player {
         self.inner.app()
     }
 
-    /// Asks the operating system whether this player is the current one now.
+    /// Tells whether this player is the current one now, with the same rules
+    /// as [`Client::current`].
     pub fn is_current(&self) -> Result<bool> {
         self.inner.is_current()
     }
@@ -185,10 +213,12 @@ impl Player {
     /// Reads the artwork of the current track, or `None` when the player
     /// gives none.
     ///
-    /// MPRIS players can give only a web address. With the `http` feature,
-    /// this downloads it and returns [`Artwork::Bytes`]; without the
-    /// feature, it returns [`Artwork::Url`]. Just after a track change, some players
-    /// still give no artwork or the artwork of the previous track.
+    /// MPRIS players give an address. The library reads local files (absolute
+    /// paths, and `file:` addresses with no host or with `localhost`) and
+    /// `data:` addresses, and returns [`Artwork::Bytes`]. With the `http`
+    /// feature, it also downloads `http` and `https` addresses. It returns
+    /// other addresses as [`Artwork::Url`]. Just after a track change, some
+    /// players still give no artwork or the artwork of the previous track.
     pub fn artwork(&self) -> Result<Option<Artwork>> {
         let artwork = self.inner.artwork()?;
         #[cfg(all(feature = "http", mpris))]
@@ -200,26 +230,34 @@ impl Player {
         Ok(artwork)
     }
 
+    /// Starts playback. The command methods return [`Error::Rejected`] when
+    /// the player does not accept the command. [`Status::capabilities`]
+    /// tells which commands the player accepts now.
     pub fn play(&self) -> Result<()> {
         self.inner.command(Command::Play)
     }
 
+    /// Pauses playback.
     pub fn pause(&self) -> Result<()> {
         self.inner.command(Command::Pause)
     }
 
+    /// Pauses playback when the player plays, else starts it.
     pub fn toggle(&self) -> Result<()> {
         self.inner.command(Command::Toggle)
     }
 
+    /// Stops playback.
     pub fn stop(&self) -> Result<()> {
         self.inner.command(Command::Stop)
     }
 
+    /// Goes to the next track.
     pub fn next(&self) -> Result<()> {
         self.inner.command(Command::Next)
     }
 
+    /// Goes to the previous track.
     pub fn previous(&self) -> Result<()> {
         self.inner.command(Command::Previous)
     }
@@ -256,18 +294,24 @@ impl Command {
 /// A snapshot of the state of a player.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Status {
+    /// Whether the player plays.
     pub playback: PlaybackStatus,
+    /// The current track.
     pub metadata: Metadata,
     /// The playback position, estimated to the time of the read.
     pub position: Option<Duration>,
+    /// The commands that the player accepts now.
     pub capabilities: Capabilities,
 }
 
+/// Whether a player plays.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlaybackStatus {
     Playing,
     Paused,
+    /// macOS never reports this state. A stopped app shows as paused.
     Stopped,
+    /// The player gave no state.
     #[default]
     Unknown,
 }
@@ -283,13 +327,19 @@ impl fmt::Display for PlaybackStatus {
     }
 }
 
+/// The track that a player has now. A field is `None` when the player does
+/// not give it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Metadata {
     pub title: Option<String>,
+    /// The artist. MPRIS players can give several, which the library joins
+    /// with `, `.
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// macOS never gives this field.
     pub album_artist: Option<String>,
     pub track_number: Option<u32>,
+    /// The length of the track. A live stream has none.
     pub duration: Option<Duration>,
     /// The address of the artwork, when the player gives one. Only MPRIS
     /// players give it; `data:` addresses are left out because of their
@@ -304,8 +354,9 @@ pub enum Artwork {
     /// The image data. `mime` is the image type, such as `image/png`, when
     /// it is known.
     Bytes { mime: Option<String>, data: Vec<u8> },
-    /// An address that the library cannot read without the `http` feature,
-    /// or that has a scheme that it does not know.
+    /// An address that the library does not read: a web address without the
+    /// `http` feature, a `file:` address on another host, a relative path, or
+    /// an address with a scheme that the library does not know.
     Url(String),
 }
 
@@ -359,8 +410,10 @@ pub struct Capabilities {
     pub seek: bool,
 }
 
+/// The result type of the library.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// The errors of the library.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {

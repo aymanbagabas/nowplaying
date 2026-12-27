@@ -3,6 +3,14 @@ name = "nowplaying"
 version = "0.1.0"
 edition = "2024"
 description = "Read and control media players with the native API of each operating system"
+# Leave out the development files of the mediaremote-adapter submodule.
+exclude = [
+    "mediaremote-adapter/.*",
+    "mediaremote-adapter/CMakeLists.txt",
+    "mediaremote-adapter/Makefile",
+    "mediaremote-adapter/scripts",
+    "mediaremote-adapter/src/test/*.m",
+]
 
 [target."cfg(windows)".dependencies]
 windows = { version = "0.101.0", features = ["Media_Control", "Foundation", "Foundation_Collections", "Storage_Streams"] }
@@ -11,13 +19,22 @@ windows = { version = "0.101.0", features = ["Media_Control", "Foundation", "Fou
 base64 = "0.23.1"
 libc = "0.2.192"
 # Only MPRIS players give artwork as a web address.
-ureq = { version = "3.6.1", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"], optional = true }
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"], optional = true }
 url = { version = "2.5.9", optional = true }
 zbus = "6.9.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+base64 = "0.23.1"
+libc = "0.2.192"
+serde_json = "1.0.157"
 
 [features]
 # Download artwork that a player gives only as a web address.
 http = ["dep:ureq", "dep:url"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [[example]]
 name = "artwork"

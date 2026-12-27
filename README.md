@@ -6,7 +6,7 @@ plays now. Each backend uses the native API of its operating system.
 | Platform | API | Status |
 |---|---|---|
 | Windows 10 1809+ | [Global System Media Transport Controls](https://learn.microsoft.com/en-us/uwp/api/windows.media.control) | Works |
-| macOS | Private MediaRemote, through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | Planned |
+| macOS 11+ | Private MediaRemote, through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | Works |
 | Linux and BSD | [MPRIS](https://specifications.freedesktop.org/mpris/latest/) over the D-Bus session bus | Works |
 
 On other platforms, `Client::new` returns `Error::UnsupportedPlatform`.
@@ -61,9 +61,12 @@ Run the example with `cargo run -p nowplaying --example status`.
 ### Artwork
 
 `Player::artwork` returns `Artwork::Bytes` with the image data and its type,
-or `Artwork::Url` with an address that the library cannot read. Windows gives
-the image data. MPRIS players give an address: the library reads `file://`
-and `data:` addresses, and `Metadata::art_url` shows the address.
+or `Artwork::Url` with an address that the library cannot read. Windows and
+macOS give the image data. MPRIS players give an address: the library reads
+local files and `data:` addresses. A local file is an absolute path, or a
+`file:` address with no host (`file:/path` or `file:///path`) or with
+`localhost`. `Metadata::art_url` shows the address, but not a `data:`
+address.
 
 Turn on the `http` feature to download web addresses. Only MPRIS players give
 them, so on Windows and macOS the feature adds no dependencies, and the proxy
@@ -77,7 +80,9 @@ let proxy = nowplaying::Proxy::new("socks5://127.0.0.1:1080")?
 let client = nowplaying::Client::builder().proxy(proxy).build()?;
 ```
 
-The proxy can be `http`, `https`, `socks4`, `socks4a` or `socks5`.
+The proxy can be `http` (the default), `https`, `socks4`, `socks4a`, `socks5`,
+`socks` (the same as `socks5`) or `socks5h`. With `socks5h`, the proxy finds
+the IP address of the host.
 `Proxy::no_proxy` follows the `NO_PROXY` rules of curl. Downloads use the
 certificates of the system, follow up to 10 redirects, and must return an
 image. See
@@ -97,6 +102,44 @@ of the previous track, because they load the image after the title.
 - After a seek, some apps report the new position a second or two later.
 - Windows gives the artwork as image data. When an app gives a web address,
   Windows downloads it itself.
+
+## macOS notes
+
+- Since macOS 15.4, only apps that Apple allows can use the private
+  MediaRemote framework. `/usr/bin/perl` is one of them. The library runs the
+  [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) Perl
+  script with `/usr/bin/perl` for each read and each command.
+- The library contains the script and the adapter library. `Client::new`
+  writes them to a `nowplaying-<hash>` directory in the private cache
+  directory of the user (`getconf DARWIN_USER_CACHE_DIR`), when they are not
+  there already. The library does not use `$TMPDIR`, because it can be a
+  shared directory.
+- To build the library, you must have the Xcode command line tools
+  (`xcode-select --install`). The build compiles the adapter with
+  `xcrun clang`.
+- The adapter source is a git submodule in `nowplaying/mediaremote-adapter`.
+  Clone the repository with `git clone --recurse-submodules`, or run
+  `git submodule update --init` in a clone that you have already.
+- The adapter sees and controls only the now playing app that macOS selects.
+  Thus there is at most one player, and it is the current player.
+- The player id is the bundle identifier of the app, for example
+  `com.spotify.client`. A process without a bundle, such as a command line
+  tool, uses its process name. An app that plays through a helper process
+  uses the id of the app. For example, Safari plays through
+  `com.apple.WebKit.GPU`, and its id is `com.apple.Safari`.
+- Before each read and each command, the library makes sure that the app is
+  still the now playing app (the same process). When another app or no app
+  is the now playing app, the library returns an error. The library also
+  returns an error when the app starts again. The check and the command
+  run in two steps. If the app changes between them, the command goes to the
+  new app.
+- The adapter tells only whether the app plays. Thus a stopped app shows as
+  `paused`, and the library never reports `stopped`.
+- The adapter refuses a command that the app does not support or that it
+  disabled, and the library returns `Error::Rejected`. A seek that the app
+  does not support also returns `Error::Rejected`.
+- The adapter is licensed under the BSD 3-Clause License. See
+  `nowplaying/mediaremote-adapter/LICENSE`.
 
 ## Linux and BSD notes
 
