@@ -17,7 +17,26 @@ use std::time::Duration;
 #[path = "windows.rs"]
 mod platform;
 
-#[cfg(not(windows))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+#[path = "mpris.rs"]
+mod platform;
+
+#[cfg(not(any(
+    windows,
+    any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    )
+)))]
 #[path = "unsupported.rs"]
 mod platform;
 
@@ -107,7 +126,7 @@ pub struct Player {
 
 impl Player {
     /// A unique identifier, for example `Spotify.exe` or `chrome.exe#2` on
-    /// Windows.
+    /// Windows, or the MPRIS bus name without its prefix, such as `vlc`.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -158,7 +177,19 @@ impl Player {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(any(
+        windows,
+        any(
+            target_os = "linux",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        )
+    )),
+    allow(dead_code)
+)]
 pub(crate) enum Command {
     Play,
     Pause,
@@ -169,7 +200,19 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(
+        not(any(
+            windows,
+            any(
+                target_os = "linux",
+                target_os = "freebsd",
+                target_os = "openbsd",
+                target_os = "netbsd",
+                target_os = "dragonfly"
+            )
+        )),
+        allow(dead_code)
+    )]
     fn name(self) -> &'static str {
         match self {
             Command::Play => "play",

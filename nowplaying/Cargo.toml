@@ -8,3 +8,6 @@ description = "Read and control media players with the native API of each operat
 
 [target."cfg(windows)".dependencies]
 windows = { version = "0.101.0", features = ["Media_Control", "Foundation", "Foundation_Collections"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+zbus = "6.9.0"
