@@ -232,7 +232,7 @@ impl Seek {
     fn from(self, now: Duration) -> Duration {
         match self {
             Seek::To(to) => to,
-            Seek::Forward(by) => now + by,
+            Seek::Forward(by) => now.saturating_add(by),
             Seek::Back(by) => now.saturating_sub(by),
         }
     }
@@ -287,9 +287,10 @@ mod tests {
     }
 
     #[test]
-    fn seek_back_stops_at_the_start() {
+    fn relative_seek_saturates_at_both_ends() {
         assert_eq!(Seek::Back(secs(30.0)).from(secs(10.0)), Duration::ZERO);
         assert_eq!(Seek::Forward(secs(5.0)).from(secs(10.0)), secs(15.0));
+        assert_eq!(Seek::Forward(Duration::MAX).from(secs(10.0)), Duration::MAX);
     }
 
     #[test]
