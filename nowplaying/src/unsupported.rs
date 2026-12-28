@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::watch::Sink;
 use crate::{Artwork, Command, Error, Result, Status};
 
 pub(crate) struct Client;
@@ -16,7 +17,13 @@ impl Client {
     pub fn current(&self, _: &[Player]) -> Result<Option<usize>> {
         Err(Error::UnsupportedPlatform)
     }
+
+    pub fn watch(&self, _: Sink<()>) -> Result<Watch> {
+        Err(Error::UnsupportedPlatform)
+    }
 }
+
+pub(crate) struct Watch;
 
 pub(crate) struct Player;
 
