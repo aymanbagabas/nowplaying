@@ -27,27 +27,73 @@ now seek +10         go 10 seconds forward (-10 goes back)
 now -p spotify next  use the player whose id contains "spotify"
 now artwork -o cover.jpg   save the artwork of the track
 now artwork > cover.jpg    the same, through a pipe
+now artwork -o '{artist} - {album}.{ext}'   name the file from the track
+now artwork --info   print the type and the size of the artwork
+now watch            print a line for each change, until Ctrl-C
+now watch --json     the same, one JSON object for each line
 ```
 
 Without `--player`, `now` uses the current player (see the platform notes).
 Positions and durations in the JSON output are in seconds. `repeat` is
-`off`, `track` or `list`, and `rate` is the playback speed, where 1 is normal
-speed. A value that the player does not give is `null`, and `genres` is an
-empty list. `rate` is also `null` when the player gives 0, which some
-players do while they are paused.
+`off`, `track` or `list`, `media_type` is `audio`, `video` or `image`, and
+`rate` is the playback speed, where 1 is normal speed. `track_count` is the
+number of tracks on the album. A value that the player does not give is
+`null`, and `genres` and `composers` are empty lists. `rate` is also `null`
+when the player gives 0, which some players do while they are paused.
+
+`now watch` prints a `changed` line for each player and a `current` line
+first. Then it prints a line when a player changes, closes, or becomes the
+current player. A track that plays normally prints nothing. With `--json`,
+each line is an object with an `event` field: `changed` has the fields of
+`now status --json` without `app`, and `removed` and `current` have an `id`
+(`null` when there is no current player). With `-p`, `now watch` prints only
+the lines of the player that the query selects when the line arrives.
 
 `now artwork` writes the image to the file of `-o`, or to stdout when stdout
 is not a terminal. On a terminal, it refuses to write image data unless you
 give `-o -`. When the player gives an address that `now` cannot read, it
 prints the address on a terminal, and fails otherwise.
 
+`-o` takes a template. `{title}`, `{artist}`, `{album}` and `{id}` give the
+values of the track and the player, and `{ext}` gives the file extension of
+the image type, or `bin` when the type is not known. A missing value is
+empty, and `{{` and `}}` give braces. In a value, `/` and control characters
+become `_`, and on Windows `\ : * ? " < > |` do too. On Windows, a final
+`.` or space becomes `_`, and a device name such as `NUL` gets a `_`. When an
+empty value changes where the path starts, for example from a relative path
+to `/` or to a network path on Windows, `now` fails. With a
+template, `now` prints the name of the file that it writes. A name without
+braces is used as it is.
+
+`now artwork --info` prints the type and the size of the image, or the
+address that the player gives, without the image and without a download.
+With `--json`, it prints an object with `mime`, `size` and `url`, and a
+value that is not known is `null`.
+
 On Linux and BSD, `now` downloads artwork that a player gives as a web
-address. It sends the download through the proxy in `ALL_PROXY`,
-`HTTPS_PROXY` or `HTTP_PROXY` (the first one that is set), and connects
-directly to the hosts in `NO_PROXY`. `NO_PROXY` takes domains (which include
-their subdomains), addresses, ranges such as `10.0.0.0/8`, `host:port` and
-`*`. When an address is not valid, `now` prints a warning and tries the next
-variable.
+address. The `http` feature of `now` does the download, and it is on by
+default. Downloads use the certificates of the system, follow up to 10
+redirects, and must return an image of at most 32 MiB. To build `now`
+without downloads, run `cargo install --path now --no-default-features`.
+
+`now` reads the proxy settings only when it downloads, through
+[ureq](https://docs.rs/ureq). It uses the first valid address in
+`ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY`. For each variable, it reads the
+uppercase name first, then the lowercase name. It ignores an address that is
+not valid, and it gives no warning. The proxy can be `http` (the default),
+`https`, `socks4`, `socks4a`, `socks5`, `socks` (the same as `socks5`) or
+`socks5h`. With `socks5h`, the proxy finds the IP address of the host.
+
+`now` connects directly to the hosts in `NO_PROXY` (or `no_proxy`), a list
+with commas between the entries. Each redirect gets the same check.
+
+- `localhost`, `127.0.0.1` or `::1` matches only that host.
+- `.example.com` and `*.example.com` match the subdomains of `example.com`,
+  but not `example.com`.
+- `img*` matches the hosts that start with `img`.
+- `*` matches all hosts.
+
+`NO_PROXY` does not accept address ranges, such as `10.0.0.0/8`, or ports.
 
 ## Library
 
@@ -62,6 +108,30 @@ if let Some(player) = client.current()? {
 
 Run the example with `cargo run -p nowplaying --example status`.
 
+### Events
+
+`Client::watch` returns a `Watch`, an iterator of events. It gives a
+`Changed` event for each player and a `Current` event first. Then it gives an
+event when a player changes, closes, or becomes the current player. A
+position that moves as expected while a track plays gives no event. A drop
+of the `Watch` stops it.
+
+```rust
+for event in client.watch()? {
+    match event? {
+        nowplaying::Event::Changed { id, status } => println!("{id}: {}", status.playback),
+        nowplaying::Event::Removed { id } => println!("{id} closed"),
+        nowplaying::Event::Current(id) => println!("current: {id:?}"),
+        _ => {}
+    }
+}
+```
+
+An ordinary error, such as one player that does not answer, does not stop
+the events. After a fatal error, such as a lost connection, the iterator
+ends. `Watch::next_timeout` waits for an event for a limited time. See
+`cargo run -p nowplaying --example watch`.
+
 ### Artwork
 
 `Player::artwork` returns `Artwork::Bytes` with the image data and its type,
@@ -72,25 +142,10 @@ local files and `data:` addresses. A local file is an absolute path, or a
 `localhost`. `Metadata::art_url` shows the address, but not a `data:`
 address.
 
-Turn on the `http` feature to download web addresses. Only MPRIS players give
-them, so on Windows and macOS the feature adds no dependencies, and the proxy
-has no effect. The client connects directly unless you give it a proxy; the
-library never reads proxy settings from the environment:
-
-```rust
-let proxy = nowplaying::Proxy::new("socks5://127.0.0.1:1080")?
-    .no_proxy("localhost")
-    .no_proxy("10.0.0.0/8");
-let client = nowplaying::Client::builder().proxy(proxy).build()?;
-```
-
-The proxy can be `http` (the default), `https`, `socks4`, `socks4a`, `socks5`,
-`socks` (the same as `socks5`) or `socks5h`. With `socks5h`, the proxy finds
-the IP address of the host.
-`Proxy::no_proxy` follows the `NO_PROXY` rules of curl. Downloads use the
-certificates of the system, follow up to 10 redirects, and must return an
-image. See
-`cargo run -p nowplaying --features http --example artwork -- cover.jpg`.
+The library reads only the native API of each operating system, and it does
+no network I/O. Thus it returns a web address as `Artwork::Url`. To get the
+image, download the address with an HTTP client, as `now` does. See
+`cargo run -p nowplaying --example artwork -- cover.jpg`.
 
 Just after a track change, some players still give no artwork or the artwork
 of the previous track, because they load the image after the title.
@@ -104,6 +159,8 @@ of the previous track, because they load the image after the title.
 - Apps report the playback position only now and then. While a player plays,
   the library adds the time since the last report.
 - After a seek, some apps report the new position a second or two later.
+- A watch keeps the id of a session until the session closes. A new session
+  gets the first free id.
 - Windows gives the artwork as image data. When an app gives a web address,
   Windows downloads it itself.
 
@@ -137,6 +194,10 @@ of the previous track, because they load the image after the title.
   returns an error when the app starts again. The check and the command
   run in two steps. If the app changes between them, the command goes to the
   new app.
+- A watch runs two `/usr/bin/perl` processes: the `stream` process of the
+  adapter and a small guard process. The guard stops the adapter if `now`
+  dies. The drop of the `Watch` stops both. When the now playing app changes, the watch removes the
+  old app and adds the new one.
 - The adapter tells only whether the app plays. Thus a stopped app shows as
   `paused`, and the library never reports `stopped`.
 - The adapter refuses a command that the app does not support or that it
@@ -151,15 +212,17 @@ of the previous track, because they load the image after the title.
   example `vlc` or `firefox.instance_1_23`, as `playerctl -l` shows it.
 - MPRIS has no current player. The current player is the first one that plays,
   else the first one that is paused, else the first one, in id order.
+- A watch uses its own D-Bus connection and a thread. It reads a player again
+  when the player sends a signal.
 - Players ignore commands that they do not support. The library checks the
   `Can*` properties first and returns `Error::Rejected`.
 - A seek uses `SetPosition`. When the player reports no track id, it uses a
   relative `Seek` instead. A seek past the end of the track returns
   `Error::Rejected`, because there `SetPosition` does nothing and `Seek` skips
   to the next track.
-- Without the `http` feature, the library has no C dependency. To build a
-  Linux binary on Windows, use the musl target with the bundled linker, and
-  leave out the TLS code of the `http` feature, which needs a C compiler:
+- The library has no C dependency. The TLS code of the `http` feature of
+  `now` needs a C compiler. To build a Linux binary on Windows, use the musl
+  target with the bundled linker, and leave out the `http` feature:
 
   ```sh
   rustup target add x86_64-unknown-linux-musl

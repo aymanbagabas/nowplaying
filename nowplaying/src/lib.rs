@@ -2,9 +2,8 @@
 //!
 //! On macOS, the library sees and controls only the now playing app.
 //!
-//! The `http` feature downloads artwork that MPRIS players give as a web
-//! address, and adds `Proxy` and `ClientBuilder::proxy`. It is off by
-//! default.
+//! The library reads only the native API of each operating system. It does
+//! no network I/O, so it gives artwork at a web address as [`Artwork::Url`].
 //!
 //! ```no_run
 //! let client = nowplaying::Client::new()?;
@@ -16,7 +15,6 @@
 //! # Ok::<(), nowplaying::Error>(())
 //! ```
 
-#![cfg_attr(docsrs, feature(doc_cfg))]
 // Without a backend, the shared code that backends call is unused.
 #![cfg_attr(not(any(windows, mpris, target_os = "macos")), allow(dead_code))]
 
@@ -39,40 +37,30 @@ mod platform;
 #[path = "unsupported.rs"]
 mod platform;
 
-// Only MPRIS players give artwork as a web address, so only they download.
-#[cfg(all(feature = "http", mpris))]
-mod http;
-#[cfg(feature = "http")]
-mod proxy;
-#[cfg(feature = "http")]
-#[cfg_attr(docsrs, doc(cfg(feature = "http")))]
-pub use proxy::Proxy;
+mod watch;
+
+pub use watch::{Event, Watch};
+
 /// The largest artwork that the library reads, in bytes.
 const MAX_ARTWORK: u64 = 32 << 20;
 
 /// A connection to the media player service of the operating system.
 pub struct Client {
     inner: platform::Client,
-    #[cfg(all(feature = "http", mpris))]
-    http: http::Agent,
 }
 
 impl Client {
-    /// Connects with the default settings. With the `http` feature, artwork
-    /// downloads connect directly, without a proxy.
+    /// Connects to the media player service of the operating system.
     pub fn new() -> Result<Self> {
-        Self::builder().build()
-    }
-
-    /// Starts a [`ClientBuilder`] to connect with other settings.
-    pub fn builder() -> ClientBuilder {
-        ClientBuilder::default()
+        Ok(Client {
+            inner: platform::Client::new()?,
+        })
     }
 
     /// Returns all players that the operating system reports. On macOS, this
     /// is at most one player: the now playing app.
     pub fn players(&self) -> Result<Vec<Player>> {
-        Ok(self.wrap(self.inner.players()?).collect())
+        Ok(wrap(self.inner.players()?).collect())
     }
 
     /// Returns the current player. Windows and macOS select it. MPRIS has no
@@ -81,7 +69,7 @@ impl Client {
     pub fn current(&self) -> Result<Option<Player>> {
         let sessions = self.inner.players()?;
         let current = self.inner.current(&sessions)?;
-        Ok(current.and_then(|i| self.wrap(sessions).nth(i)))
+        Ok(current.and_then(|i| wrap(sessions).nth(i)))
     }
 
     /// Finds a player by its identifier.
@@ -95,45 +83,33 @@ impl Client {
         Ok(players.swap_remove(index))
     }
 
-    fn wrap(&self, sessions: Vec<platform::Player>) -> impl Iterator<Item = Player> + use<'_> {
-        let ids = unique_ids(sessions.iter().map(platform::Player::app));
-        sessions.into_iter().zip(ids).map(|(inner, id)| Player {
-            inner,
-            id,
-            #[cfg(all(feature = "http", mpris))]
-            http: self.http.clone(),
-        })
+    /// Starts a listener for changes to the players. See [`Watch`] for the
+    /// events that it gives.
+    ///
+    /// ```no_run
+    /// let client = nowplaying::Client::new()?;
+    /// for event in client.watch()? {
+    ///     println!("{:?}", event?);
+    /// }
+    /// # Ok::<(), nowplaying::Error>(())
+    /// ```
+    ///
+    /// The listener runs on its own thread. On macOS, it also runs two
+    /// `/usr/bin/perl` processes: the adapter and a guard that stops the
+    /// adapter if this process dies. Both stop when the `Watch` is dropped.
+    pub fn watch(&self) -> Result<Watch> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let backend = self.inner.watch(watch::Sink::new(tx))?;
+        Ok(Watch::new(rx, backend))
     }
 }
 
-/// Settings for a [`Client`].
-#[derive(Debug, Clone, Default)]
-pub struct ClientBuilder {
-    #[cfg(feature = "http")]
-    proxy: Option<Proxy>,
-}
-
-impl ClientBuilder {
-    /// Sends artwork downloads through `proxy`. Only MPRIS players give
-    /// artwork as a web address, so on Windows and macOS the proxy has no
-    /// effect. Needs the `http` feature.
-    #[cfg(feature = "http")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "http")))]
-    pub fn proxy(mut self, proxy: Proxy) -> Self {
-        self.proxy = Some(proxy);
-        self
-    }
-
-    /// Connects to the media player service of the operating system.
-    pub fn build(self) -> Result<Client> {
-        #[cfg(all(feature = "http", not(mpris)))]
-        let _ = self.proxy;
-        Ok(Client {
-            inner: platform::Client::new()?,
-            #[cfg(all(feature = "http", mpris))]
-            http: http::Agent::new(self.proxy.as_ref())?,
-        })
-    }
+fn wrap(sessions: Vec<platform::Player>) -> impl Iterator<Item = Player> {
+    let ids = unique_ids(sessions.iter().map(platform::Player::app));
+    sessions
+        .into_iter()
+        .zip(ids)
+        .map(|(inner, id)| Player { inner, id })
 }
 
 /// One app can have several sessions, so later sessions of an app get a
@@ -179,8 +155,6 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 pub struct Player {
     inner: platform::Player,
     id: String,
-    #[cfg(all(feature = "http", mpris))]
-    http: http::Agent,
 }
 
 impl Player {
@@ -215,19 +189,12 @@ impl Player {
     ///
     /// MPRIS players give an address. The library reads local files (absolute
     /// paths, and `file:` addresses with no host or with `localhost`) and
-    /// `data:` addresses, and returns [`Artwork::Bytes`]. With the `http`
-    /// feature, it also downloads `http` and `https` addresses. It returns
-    /// other addresses as [`Artwork::Url`]. Just after a track change, some
+    /// `data:` addresses, and returns [`Artwork::Bytes`]. It returns other
+    /// addresses, such as `http` and `https` addresses, as [`Artwork::Url`].
+    /// The library does not download them. Just after a track change, some
     /// players still give no artwork or the artwork of the previous track.
     pub fn artwork(&self) -> Result<Option<Artwork>> {
-        let artwork = self.inner.artwork()?;
-        #[cfg(all(feature = "http", mpris))]
-        if let Some(Artwork::Url(url)) = &artwork
-            && http::is_web(url)
-        {
-            return self.http.download(url).map(Some);
-        }
-        Ok(artwork)
+        self.inner.artwork()
     }
 
     /// Starts playback. The command methods return [`Error::Rejected`] when
@@ -359,6 +326,28 @@ impl fmt::Display for Repeat {
     }
 }
 
+/// The kind of media that a player plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MediaType {
+    /// Music or other sound.
+    Audio,
+    /// A video.
+    Video,
+    /// An image.
+    Image,
+}
+
+impl fmt::Display for MediaType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            MediaType::Audio => "audio",
+            MediaType::Video => "video",
+            MediaType::Image => "image",
+        })
+    }
+}
+
 /// The track that a player has now. A field is `None` when the player does
 /// not give it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -371,6 +360,8 @@ pub struct Metadata {
     /// macOS never gives this field.
     pub album_artist: Option<String>,
     pub track_number: Option<u32>,
+    /// The number of tracks on the album. MPRIS never gives this field.
+    pub track_count: Option<u32>,
     /// The length of the track. A live stream has none.
     pub duration: Option<Duration>,
     /// The address of the artwork, when the player gives one. Only MPRIS
@@ -380,6 +371,14 @@ pub struct Metadata {
     /// The genres of the track. The list is empty when the player does not
     /// give them. macOS gives at most one genre.
     pub genres: Vec<String>,
+    /// The composers of the track. The list is empty when the player does
+    /// not give them. macOS gives at most one composer, and Windows never
+    /// gives them.
+    pub composers: Vec<String>,
+    /// The kind of media. It is `None` when the player does not give it, or
+    /// gives a kind that the library does not know. MPRIS never gives this
+    /// field.
+    pub media_type: Option<MediaType>,
 }
 
 /// The artwork of a track.
@@ -389,9 +388,10 @@ pub enum Artwork {
     /// The image data. `mime` is the image type, such as `image/png`, when
     /// it is known.
     Bytes { mime: Option<String>, data: Vec<u8> },
-    /// An address that the library does not read: a web address without the
-    /// `http` feature, a `file:` address on another host, a relative path, or
-    /// an address with a scheme that the library does not know.
+    /// An address that the library does not read: a web address, a `file:`
+    /// address on another host, a relative path, or an address with a scheme
+    /// that the library does not know. To get the image at a web address,
+    /// download it with an HTTP client.
     Url(String),
 }
 
@@ -462,10 +462,8 @@ pub enum Error {
     UnsupportedPlatform,
     /// The operating system API failed.
     Platform(Box<dyn std::error::Error + Send + Sync>),
-    /// The artwork could not be read or downloaded.
+    /// The artwork could not be read.
     Artwork(Box<dyn std::error::Error + Send + Sync>),
-    /// The proxy address is not valid.
-    InvalidProxy(String),
 }
 
 impl fmt::Display for Error {
@@ -483,7 +481,6 @@ impl fmt::Display for Error {
             Error::UnsupportedPlatform => f.write_str("this operating system is not supported yet"),
             Error::Platform(err) => err.fmt(f),
             Error::Artwork(err) => write!(f, "cannot read the artwork: {err}"),
-            Error::InvalidProxy(err) => write!(f, "invalid proxy address: {err}"),
         }
     }
 }

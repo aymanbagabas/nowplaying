@@ -7,19 +7,25 @@
 //!
 //! The adapter sees and controls only the app that the system selects as the
 //! now playing app, so there is at most one player.
+//!
+//! A watch runs the adapter's `stream` function, which prints the now
+//! playing information each time that it changes.
 
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::process::Command as Process;
+use std::process::{Child, Command as Process, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
+use crate::watch::{Closed, Sink};
 use crate::{
-    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Repeat, Result,
-    Status,
+    Artwork, Capabilities, Command, Error, MAX_ARTWORK, MediaType, Metadata, PlaybackStatus,
+    Repeat, Result, Status,
 };
 
 const DYLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/MediaRemoteAdapter"));
@@ -65,6 +71,145 @@ impl Client {
     pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
         Ok((!players.is_empty()).then_some(0))
     }
+
+    /// The sessions are the processes of the now playing apps.
+    pub fn watch(&self, sink: Sink<i64>) -> Result<Watch> {
+        self.adapter.repair()?;
+        let mut child = Process::new("/usr/bin/perl")
+            .args(["-e", ORPHAN_GUARD, "--"])
+            .arg(&self.adapter.script)
+            .arg(&self.adapter.framework)
+            .args(["stream", "--micros", "--no-diff"])
+            .args(["--no-artwork", "--allow-missing-title"])
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| Error::Platform(format!("cannot run /usr/bin/perl: {err}").into()))?;
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let stderr = child.stderr.take().expect("stderr is piped");
+        // Read stderr all the time, so that a full pipe never blocks the
+        // adapter.
+        let errors = std::thread::spawn(move || tail(stderr));
+        let reader = std::thread::spawn(move || stream(BufReader::new(stdout), sink, errors));
+        Ok(Watch {
+            child,
+            reader: Some(reader),
+        })
+    }
+}
+
+/// Runs the adapter script, given as the first argument, in a process that
+/// stops when the stdin pipe closes. The kernel closes the pipe when this
+/// process ends, even when a signal ends it and `Watch::drop` never runs.
+/// A forked watcher waits for the end of stdin, then stops the adapter. It
+/// closes its copies of stdout and stderr, so that the stream still ends
+/// when the adapter ends by itself.
+const ORPHAN_GUARD: &str = r#"
+my $adapter = $$;
+my $watcher = fork() // die "fork: $!";
+if ($watcher == 0) {
+    close STDOUT;
+    close STDERR;
+    1 while sysread(STDIN, my $buf, 4096);
+    kill "KILL", $adapter if getppid() == $adapter;
+    exit 0;
+}
+close STDIN;
+$0 = shift @ARGV;
+do $0;
+die $@ if $@;
+"#;
+
+/// The adapter `stream` process, which stops on drop.
+pub(crate) struct Watch {
+    child: Child,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // The output pipes close when the process ends, so the reader
+        // thread ends too.
+        drop(self.child.stdin.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+/// Reads the lines of the adapter `stream` function until it ends.
+fn stream(lines: impl BufRead, mut sink: Sink<i64>, errors: JoinHandle<String>) {
+    for line in lines.lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(err) => {
+                return sink.fatal(Error::Platform(
+                    format!("cannot read the mediaremote-adapter stream: {err}").into(),
+                ));
+            }
+        };
+        if !line.trim().is_empty() && on_line(&mut sink, &line, now_micros()).is_err() {
+            return;
+        }
+    }
+    let stderr = errors.join().unwrap_or_default();
+    sink.fatal(Error::Platform(
+        format!("the mediaremote-adapter stream stopped: {}", stderr.trim()).into(),
+    ));
+}
+
+/// Handles one line of the stream. A new process is a new player, even for
+/// the same app.
+fn on_line(sink: &mut Sink<i64>, line: &str, now: i64) -> Result<(), Closed> {
+    let info = match parse_stream(line) {
+        Ok(info) => info,
+        Err(err) => return sink.error(err),
+    };
+    let pid = info.as_ref().map(|info| info.pid);
+    let old = sink.keys().next().copied();
+    if let Some(old) = old
+        && Some(old) != pid
+    {
+        sink.remove(&old)?;
+    }
+    if let Some(info) = info {
+        sink.add(info.pid, &info.app());
+        sink.update(&info.pid, Ok(info.status(now)))?;
+    }
+    sink.current(pid.as_ref())
+}
+
+/// Reads a line of `stream --no-diff`, which has the form
+/// `{"type":"data","diff":false,"payload":{...}}`. The payload is what `get`
+/// prints, or an empty object when there is no now playing app.
+fn parse_stream(line: &str) -> Result<Option<Info>> {
+    let invalid = |what: &str| {
+        Error::Platform(format!("mediaremote-adapter printed {what}: {}", line.trim()).into())
+    };
+    let mut value: Value = serde_json::from_str(line).map_err(|_| invalid("invalid JSON"))?;
+    match value.get_mut("payload").map(Value::take) {
+        Some(Value::Object(map)) if map.is_empty() => Ok(None),
+        Some(payload) => Info::new(payload, line),
+        None => Err(invalid("no payload")),
+    }
+}
+
+/// Keeps the last 4 KiB that `reader` gives, until it ends.
+fn tail(mut reader: impl Read) -> String {
+    const MAX: usize = 4096;
+    let mut buf = [0; MAX];
+    let mut tail = Vec::new();
+    while let Ok(n @ 1..) = reader.read(&mut buf) {
+        tail.extend_from_slice(&buf[..n]);
+        if tail.len() > MAX {
+            tail.drain(..tail.len() - MAX);
+        }
+    }
+    String::from_utf8_lossy(&tail).into_owned()
 }
 
 pub(crate) struct Player {
@@ -96,15 +241,15 @@ impl Player {
     }
 
     pub fn command(&self, command: Command) -> Result<()> {
+        let info = self.read(false)?;
         let id = match command {
             Command::Play => PLAY,
             Command::Pause => PAUSE,
-            Command::Toggle => TOGGLE,
+            Command::Toggle => info.toggle(),
             Command::Stop => STOP,
             Command::Next => NEXT,
             Command::Previous => PREVIOUS,
         };
-        self.read(false)?;
         // The adapter checks that the app supports the command.
         self.adapter
             .run(&["send", &id.to_string()], command.name())?;
@@ -180,19 +325,27 @@ impl Adapter {
         Info::parse(&self.run(&args, "get")?)
     }
 
+    /// The Perl command that runs an adapter function, which comes as more
+    /// arguments.
+    fn command(&self) -> Process {
+        let mut command = Process::new("/usr/bin/perl");
+        command
+            .arg(&self.script)
+            .arg(&self.framework)
+            // The adapter takes its options from the environment, and Perl
+            // reads settings such as PERL5OPT from it, so give it none.
+            .env_clear();
+        command
+    }
+
     /// Runs an adapter function and returns its output. `name` is the
     /// command that `Error::Rejected` reports.
     fn run(&self, args: &[&str], name: &'static str) -> Result<String> {
         self.repair()?;
-        let output = Process::new("/usr/bin/perl")
-            .arg(&self.script)
-            .arg(&self.framework)
-            .args(args)
-            // The adapter takes its options from the environment, and Perl
-            // reads settings such as PERL5OPT from it, so give it none.
-            .env_clear()
-            .output()
-            .map_err(|err| Error::Platform(format!("cannot run /usr/bin/perl: {err}").into()))?;
+        let output =
+            self.command().args(args).output().map_err(|err| {
+                Error::Platform(format!("cannot run /usr/bin/perl: {err}").into())
+            })?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
             if stderr.contains("is not supported by") || stderr.contains("is disabled with") {
@@ -208,7 +361,16 @@ impl Adapter {
                 .into(),
             ));
         }
-        String::from_utf8(output.stdout).map_err(|err| Error::Platform(Box::new(err)))
+        let stdout =
+            String::from_utf8(output.stdout).map_err(|err| Error::Platform(Box::new(err)))?;
+        // When MediaRemote does not answer in time, `get` prints `null`, as
+        // it does when no app plays, and exits with success.
+        if stdout.trim() == "null" && stderr.contains("timed out") {
+            return Err(Error::Platform(
+                format!("mediaremote-adapter {}: {}", args[0], stderr.trim()).into(),
+            ));
+        }
+        Ok(stdout)
     }
 }
 
@@ -247,10 +409,21 @@ struct Info {
 
 impl Info {
     fn parse(json: &str) -> Result<Option<Self>> {
+        let value = serde_json::from_str(json).map_err(|_| {
+            Error::Platform(
+                format!("mediaremote-adapter printed invalid JSON: {}", json.trim()).into(),
+            )
+        })?;
+        Self::new(value, json)
+    }
+
+    /// Reads a `get` dictionary. `json` is the text that it came from, for
+    /// the errors.
+    fn new(value: Value, json: &str) -> Result<Option<Self>> {
         let invalid = |what: &str| {
             Error::Platform(format!("mediaremote-adapter printed {what}: {}", json.trim()).into())
         };
-        let map = match serde_json::from_str(json).map_err(|_| invalid("invalid JSON"))? {
+        let map = match value {
             Value::Null => return Ok(None),
             Value::Object(map) => map,
             _ => return Err(invalid("unexpected JSON")),
@@ -314,7 +487,7 @@ impl Info {
     /// MediaRemote has a stopped state, but the adapter reports only whether
     /// the app plays, so a stopped app shows as paused.
     fn status(&self, now: i64) -> Status {
-        let playing = self.map.get("playing").and_then(Value::as_bool) == Some(true);
+        let playing = self.playing();
         let duration = self
             .micros("durationMicros")
             .filter(|&n| n > 0)
@@ -328,9 +501,15 @@ impl Info {
                 .number("trackNumber")
                 .map(|n| n as u32)
                 .filter(|&n| n > 0),
+            track_count: self
+                .number("totalTrackCount")
+                .map(|n| n as u32)
+                .filter(|&n| n > 0),
             duration,
             art_url: None,
             genres: self.text("genre").into_iter().collect(),
+            composers: self.text("composer").into_iter().collect(),
+            media_type: self.text("mediaType").and_then(|t| media_type(&t)),
         };
         // Apps report the position only now and then, so while the app plays
         // the position moves on from the last report at the playback rate.
@@ -372,20 +551,35 @@ impl Info {
         }
     }
 
-    fn capabilities(&self) -> Capabilities {
-        let mut enabled = Vec::new();
-        for command in self.commands() {
-            if command.get("enabled").and_then(Value::as_bool) == Some(true)
-                && let Some(id) = command.get("id").and_then(Value::as_i64)
-            {
-                enabled.push(id);
-            }
+    fn playing(&self) -> bool {
+        self.map.get("playing").and_then(Value::as_bool) == Some(true)
+    }
+
+    fn can(&self, id: i64) -> bool {
+        self.commands().any(|command| {
+            command.get("enabled").and_then(Value::as_bool) == Some(true)
+                && command.get("id").and_then(Value::as_i64) == Some(id)
+        })
+    }
+
+    /// The command that toggles playback. Some apps, such as Safari, accept
+    /// play and pause but not toggle, so then it is play or pause.
+    fn toggle(&self) -> i64 {
+        if self.can(TOGGLE) {
+            TOGGLE
+        } else if self.playing() {
+            PAUSE
+        } else {
+            PLAY
         }
-        let can = |id| enabled.contains(&id);
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        let can = |id| self.can(id);
         Capabilities {
             play: can(PLAY),
             pause: can(PAUSE),
-            toggle: can(TOGGLE),
+            toggle: can(self.toggle()),
             stop: can(STOP),
             next: can(NEXT),
             previous: can(PREVIOUS),
@@ -448,6 +642,19 @@ fn process_name(pid: i64) -> Option<String> {
     let len = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
     let name = String::from_utf8_lossy(buf.get(..usize::try_from(len).ok()?)?);
     (!name.is_empty()).then(|| name.into_owned())
+}
+
+/// Maps the `mediaType` string. MediaRemote does not document its values;
+/// the adapter has seen `MRMediaRemoteMediaTypeMusic` and
+/// `kMRMediaRemoteNowPlayingInfoTypeAudio`.
+fn media_type(kind: &str) -> Option<MediaType> {
+    if kind.contains("Music") || kind.contains("Audio") {
+        Some(MediaType::Audio)
+    } else if kind.contains("Video") {
+        Some(MediaType::Video)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -580,6 +787,54 @@ mod tests {
     }
 
     #[test]
+    fn status_reads_track_count_media_type_and_composer() {
+        let meta = |json: &str| parse(json).status(0).metadata;
+        let full = meta(
+            r#"{"processIdentifier":7,"totalTrackCount":12,"composer":"Bach",
+                "mediaType":"MRMediaRemoteMediaTypeMusic"}"#,
+        );
+        assert_eq!(full.track_count, Some(12));
+        assert_eq!(full.composers, ["Bach"]);
+        assert_eq!(full.media_type, Some(MediaType::Audio));
+        let audio =
+            meta(r#"{"processIdentifier":7,"mediaType":"kMRMediaRemoteNowPlayingInfoTypeAudio"}"#);
+        assert_eq!(audio.media_type, Some(MediaType::Audio));
+        let video =
+            meta(r#"{"processIdentifier":7,"mediaType":"kMRMediaRemoteNowPlayingInfoTypeVideo"}"#);
+        assert_eq!(video.media_type, Some(MediaType::Video));
+        let empty = meta(
+            r#"{"processIdentifier":7,"totalTrackCount":0,"composer":" ",
+                "mediaType":"MRMediaRemoteMediaTypeUnknown"}"#,
+        );
+        assert_eq!(empty.track_count, None);
+        assert!(empty.composers.is_empty());
+        assert_eq!(empty.media_type, None);
+        assert_eq!(
+            meta(r#"{"processIdentifier":7,"totalTrackCount":-1}"#).track_count,
+            None
+        );
+    }
+
+    #[test]
+    fn toggle_falls_back_to_play_or_pause() {
+        let info = |playing: bool, ids: &[i64]| {
+            let commands: Vec<String> = ids
+                .iter()
+                .map(|id| format!(r#"{{"id":{id},"enabled":true}}"#))
+                .collect();
+            parse(&format!(
+                r#"{{"processIdentifier":7,"playing":{playing},"supportedCommands":[{}]}}"#,
+                commands.join(",")
+            ))
+        };
+        assert_eq!(info(true, &[PLAY, PAUSE, TOGGLE]).toggle(), TOGGLE);
+        assert_eq!(info(true, &[PLAY, PAUSE]).toggle(), PAUSE);
+        assert_eq!(info(false, &[PLAY, PAUSE]).toggle(), PLAY);
+        assert!(info(false, &[PLAY, PAUSE]).status(0).capabilities.toggle);
+        assert!(!info(false, &[PAUSE]).status(0).capabilities.toggle);
+    }
+
+    #[test]
     fn paused_status_keeps_the_reported_position() {
         let info = parse(
             r#"{"processIdentifier":7,"playing":false,"elapsedTimeMicros":5000000,
@@ -589,6 +844,74 @@ mod tests {
         assert_eq!(status.playback, PlaybackStatus::Paused);
         assert_eq!(status.position, Some(Duration::from_secs(5)));
         assert_eq!(status.capabilities, Capabilities::default());
+    }
+
+    fn events(rx: &std::sync::mpsc::Receiver<crate::watch::Message>) -> Vec<String> {
+        rx.try_iter()
+            .map(|message| match message {
+                crate::watch::Message::Event(Ok(event)) => match event {
+                    crate::Event::Changed { id, status } => format!(
+                        "changed {id} {} {:?}",
+                        status.playback,
+                        status.metadata.title.as_deref()
+                    ),
+                    crate::Event::Removed { id } => format!("removed {id}"),
+                    crate::Event::Current(id) => format!("current {id:?}"),
+                },
+                crate::watch::Message::Event(Err(_)) => "error".into(),
+                crate::watch::Message::Fatal(_) => "fatal".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stream_lines_give_events() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut sink = Sink::new(tx);
+        let line = |pid: i64, title: &str, playing: bool| {
+            format!(
+                r#"{{"type":"data","diff":false,"payload":{{"playbackRate":1,
+                "timestampEpochMicros":1000000000,"elapsedTimeMicros":5000000,
+                "playing":{playing},"processIdentifier":{pid},
+                "bundleIdentifier":"com.apple.WebKit.GPU",
+                "parentApplicationBundleIdentifier":"com.apple.Safari","title":"{title}"}}}}"#
+            )
+        };
+        let now = 1_000 * SECOND;
+        for line in [
+            line(7, "A", true),
+            // Only the time moved on.
+            line(7, "A", true),
+            line(7, "A", false),
+            // Another process of the same app is another player.
+            line(8, "B", false),
+            r#"{"type":"data","diff":false,"payload":{}}"#.into(),
+            "not json".into(),
+        ] {
+            on_line(&mut sink, &line, now).unwrap();
+        }
+        assert_eq!(
+            events(&rx),
+            [
+                r#"changed com.apple.Safari playing Some("A")"#,
+                r#"current Some("com.apple.Safari")"#,
+                r#"changed com.apple.Safari paused Some("A")"#,
+                "removed com.apple.Safari",
+                r#"changed com.apple.Safari paused Some("B")"#,
+                "removed com.apple.Safari",
+                "current None",
+                "error",
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_with_no_app_gives_no_current_player() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut sink = Sink::new(tx);
+        on_line(&mut sink, r#"{"type":"data","diff":false,"payload":{}}"#, 0).unwrap();
+        assert!(parse_stream(r#"{"type":"data"}"#).is_err());
+        assert_eq!(events(&rx), ["current None"]);
     }
 
     #[test]
