@@ -10,6 +10,10 @@
 Now playing, from the command line.
 </p>
 
+<p align="center">
+  <img src="demo/demo.gif" alt="A terminal that runs now, now list, now artwork, now next, now seek, and now watch" width="800">
+</p>
+
 `now` is a small command for Windows, macOS, Linux, and the BSDs. It shows
 and controls whatever is playing on your computer: Spotify, a YouTube tab, a
 podcast app, VLC, anything that reports to the system media controls. Pause
