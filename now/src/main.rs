@@ -351,11 +351,14 @@ fn clean_for(value: Option<&str>, windows: bool) -> String {
         let device = ["CON", "PRN", "AUX", "NUL"]
             .iter()
             .any(|name| stem.eq_ignore_ascii_case(name))
-            || (stem.len() == 4
-                && ["COM", "LPT"]
-                    .iter()
-                    .any(|&name| stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(name)))
-                && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+            || ["COM", "LPT"].iter().any(|name| {
+                // Windows counts the superscripts ¹ ² ³ as digits here too.
+                stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(name))
+                    && matches!(
+                        stem[3..].chars().collect::<Vec<_>>()[..],
+                        ['1'..='9' | '¹' | '²' | '³']
+                    )
+            });
         if device {
             value.insert(stem.len(), '_');
         }
@@ -790,6 +793,8 @@ mod tests {
         assert_eq!(clean_for(Some("com1.txt"), true), "com1_.txt");
         assert_eq!(clean_for(Some("Console"), true), "Console");
         assert_eq!(clean_for(Some("COM0"), true), "COM0");
+        assert_eq!(clean_for(Some("lpt²"), true), "lpt²_");
+        assert_eq!(clean_for(Some("COM10"), true), "COM10");
         assert_eq!(clean_for(Some("Cé1"), true), "Cé1");
         assert_eq!(clean_for(Some("Song."), true), "Song_");
         assert_eq!(clean_for(Some("Nul"), false), "Nul");
