@@ -129,8 +129,10 @@ now seek +10           # 10 seconds forward (-10 goes back)
 now -p spotify next    # talk to a specific player
 ```
 
-Without `-p`, `now` uses the current player: the one that your system shows
-in its media controls. `-p` takes a full id from `now list`, or any part of
+Without `-p`, `now` uses the current player. On Windows and macOS, that is the
+player that your system shows in its media controls. Linux and BSD have no
+current player, so `now` selects one (see
+[How it works on each system](#how-it-works-on-each-system)). `-p` takes a full id from `now list`, or any part of
 one that matches only one player, so `-p spot` is enough for Spotify.
 
 ### Scripts and JSON
@@ -187,7 +189,7 @@ track that simply keeps playing prints nothing, but a seek does.
 
 With `--json`, each line is an object with an `event` field. `changed` has
 the same fields as `now status --json` (without `app`), and `removed` and
-`current` have an `id` (`null` when nothing is playing). With `-p`, only the
+`current` have an `id` (`null` when there is no current player). With `-p`, only the
 lines of the matching player are printed.
 
 On Linux, macOS, and BSD, `now watch | head -1` and similar pipes exit as
