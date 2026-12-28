@@ -7,12 +7,13 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as WinStatus,
 };
 use windows::Media::MediaPlaybackAutoRepeatMode as WinRepeat;
+use windows::Media::MediaPlaybackType as WinMediaType;
 use windows::Storage::Streams::DataReader;
 use windows::core::HSTRING;
 
 use crate::{
-    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Repeat, Result,
-    Status,
+    Artwork, Capabilities, Command, Error, MAX_ARTWORK, MediaType, Metadata, PlaybackStatus,
+    Repeat, Result, Status,
 };
 
 /// WinRT time values count 100 ns ticks.
@@ -179,9 +180,17 @@ impl Player {
             album: non_empty(props.AlbumTitle()?),
             album_artist: non_empty(props.AlbumArtist()?),
             track_number: u32::try_from(props.TrackNumber()?).ok().filter(|&n| n > 0),
+            track_count: u32::try_from(props.AlbumTrackCount()?)
+                .ok()
+                .filter(|&n| n > 0),
             duration: timeline.duration(),
             art_url: None,
             genres: props.Genres()?.into_iter().filter_map(non_empty).collect(),
+            composers: Vec::new(),
+            media_type: optional(props.PlaybackType())?
+                .map(|t| t.Value())
+                .transpose()?
+                .and_then(media_type),
         };
 
         Ok(Status {
@@ -267,6 +276,15 @@ fn repeat(mode: WinRepeat) -> Option<Repeat> {
         WinRepeat::None => Some(Repeat::Off),
         WinRepeat::Track => Some(Repeat::Track),
         WinRepeat::List => Some(Repeat::List),
+        _ => None,
+    }
+}
+
+fn media_type(kind: WinMediaType) -> Option<MediaType> {
+    match kind {
+        WinMediaType::Music => Some(MediaType::Audio),
+        WinMediaType::Video => Some(MediaType::Video),
+        WinMediaType::Image => Some(MediaType::Image),
         _ => None,
     }
 }

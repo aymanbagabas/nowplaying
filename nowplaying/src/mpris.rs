@@ -348,6 +348,10 @@ fn parse_metadata(value: OwnedVariant) -> Parsed {
             .clone()
             .filter(|url| strip_prefix(url, "data:").is_none()),
         genres: items("xesam:genre"),
+        composers: items("xesam:composer"),
+        // MPRIS has no standard key for the track count or the media type.
+        track_count: None,
+        media_type: None,
     };
     let track = track.filter(|t| t != NO_TRACK && ObjectPath::try_from(t.as_str()).is_ok());
     Parsed {
@@ -655,6 +659,22 @@ mod tests {
         assert_eq!(genres(Variant::from("Pop")), ["Pop"]);
         assert!(genres(Variant::from("")).is_empty());
         assert!(genres(Variant::from(1i32)).is_empty());
+    }
+
+    #[test]
+    fn composers_take_a_list_or_a_single_string() {
+        let composers = |value: Variant<'static>| {
+            let map = HashMap::from([("xesam:composer".to_owned(), value)]);
+            parse_metadata(OwnedVariant::try_from(Variant::from(map)).unwrap())
+                .metadata
+                .composers
+        };
+        assert_eq!(
+            composers(Variant::from(vec!["Bach", "", "Handel"])),
+            ["Bach", "Handel"]
+        );
+        assert_eq!(composers(Variant::from("Bach")), ["Bach"]);
+        assert!(composers(Variant::from(" ")).is_empty());
     }
 
     #[test]
