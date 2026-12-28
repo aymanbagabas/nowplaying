@@ -50,6 +50,12 @@ build your own.
 brew install aymanbagabas/tap/nowplaying
 ```
 
+### WinGet (Windows)
+
+```sh
+winget install aymanbagabas.nowplaying
+```
+
 ### Scoop (Windows)
 
 ```sh

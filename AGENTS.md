@@ -141,10 +141,13 @@ and `.github/workflows/release.yml` runs it when a `v*` tag is pushed.
 
 The workflow builds the binaries on a macOS runner. It publishes the GitHub
 release, the Homebrew formula, the Scoop manifest, the Nix package, the AUR
-package, and the Linux packages. The release notes are the `[X.Y.Z]` section
-of `CHANGELOG.md`, and the workflow stops when that section is missing. Then it publishes `nowplaying-rs` and
-`nowplaying-cli` to crates.io, and skips a version that is there already.
-To publish to crates.io again, run the workflow by hand with the tag.
+package, and the Linux packages. It also opens a pull request to
+`microsoft/winget-pkgs` from the `aymanbagabas/winget-pkgs` fork. The new
+version is on WinGet after the WinGet maintainers merge it. The release notes
+are the `[X.Y.Z]` section of `CHANGELOG.md`, and the workflow stops when that
+section is missing. Then it publishes `nowplaying-rs` and `nowplaying-cli` to
+crates.io, and skips a version that is there already. To publish to crates.io
+again, run the workflow by hand with the tag.
 
 Two steps of the first release must be done by hand:
 
