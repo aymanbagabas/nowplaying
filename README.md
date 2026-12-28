@@ -378,4 +378,4 @@ See [CHANGELOG.md](CHANGELOG.md).
 [MIT](LICENSE). On macOS, the library builds and embeds
 [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter), which is
 under the BSD 3-Clause License; see
-[its license](nowplaying/mediaremote-adapter/LICENSE).
+[its license](https://github.com/ungive/mediaremote-adapter/blob/9e9dcbe4f05e322a35e818c256b3e960c3a74f28/LICENSE).
