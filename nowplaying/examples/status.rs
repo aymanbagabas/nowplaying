@@ -1,6 +1,6 @@
 //! Prints every media player, marks the current one, and shows its track.
 //!
-//! Run it with `cargo run -p nowplaying --example status`. Pass `toggle` to
+//! Run it with `cargo run -p nowplaying-rs --example status`. Pass `toggle` to
 //! also toggle play and pause on the current player.
 
 use nowplaying::{Artwork, Client};
