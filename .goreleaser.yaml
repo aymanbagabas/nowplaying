@@ -1,0 +1,170 @@
+# GoReleaser config for nowplaying. It builds the `now` CLI with cargo and
+# cargo-zigbuild, and publishes archives, checksums, Linux packages, a
+# Homebrew formula, a Scoop manifest, a Nix package (to the aymanbagabas/nur
+# repo), and an AUR package. CI needs zig, cargo-zigbuild, and nix-hash (the
+# Nix pipe runs it), plus a TAP_GITHUB_TOKEN secret with write access to the
+# tap, bucket, and nur repos. See .github/workflows/release.yml.
+version: 2
+
+project_name: nowplaying
+
+before:
+  hooks:
+    - rustup default stable
+    - cargo install --locked cargo-zigbuild
+    # Fail early when the tag and the workspace version disagree (real
+    # releases only).
+    - >-
+      sh -c '{{ if .IsSnapshot }}true{{ else }}grep -q "^version = \"{{ .Version }}\"" Cargo.toml
+      || { echo "Cargo.toml version != tag {{ .Version }}"; exit 1; }{{ end }}'
+
+builds:
+  # macOS builds natively (command: build, not the default zigbuild), because
+  # the library compiles the mediaremote-adapter Objective-C sources with
+  # xcrun clang and links Apple frameworks, which zig does not ship. This job
+  # runs on a macOS runner and cross-builds the other targets below.
+  - id: darwin
+    builder: rust
+    binary: now
+    command: build
+    targets:
+      - x86_64-apple-darwin
+      - aarch64-apple-darwin
+    flags:
+      - --release
+      - --locked
+      - --package=nowplaying-cli
+
+  - id: cross
+    builder: rust
+    binary: now
+    # Linux ships static musl binaries, which run on any distribution, also
+    # on old glibc versions and on Alpine. Windows uses the gnu (mingw) target.
+    targets:
+      - x86_64-unknown-linux-musl
+      - aarch64-unknown-linux-musl
+      - x86_64-pc-windows-gnu
+    flags:
+      - --release
+      - --locked
+      - --package=nowplaying-cli
+
+archives:
+  - id: nowplaying
+    formats: [tar.gz]
+    # Stable names, so that cargo-binstall can find the archives. See
+    # [package.metadata.binstall] in now/Cargo.toml.
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - LICENSE
+      - CHANGELOG.md
+      # The macOS binary embeds mediaremote-adapter, and its BSD-3-Clause
+      # license must ship with the binary.
+      - src: nowplaying/mediaremote-adapter/LICENSE
+        dst: LICENSE-mediaremote-adapter
+
+checksum:
+  name_template: "checksums.txt"
+
+# The release workflow gives the section of CHANGELOG.md for the tag as the
+# release notes (--release-notes). Do not set changelog.disable, because it
+# also skips the release notes file.
+
+nfpms:
+  - id: packages
+    package_name: nowplaying
+    file_name_template: "{{ .ConventionalFileName }}"
+    maintainer: Ayman Bagabas <ayman.bagabas@gmail.com>
+    homepage: https://github.com/aymanbagabas/nowplaying
+    description: Read and control the media player that is playing now.
+    license: MIT
+    formats: [deb, rpm, apk]
+    bindir: /usr/bin
+
+# Push the Linux packages to Gemfury, which serves the apt and yum repos at
+# repo.aymanbagabas.com. CI needs the `fury` CLI and a FURY_TOKEN.
+publishers:
+  - name: fury.io
+    ids:
+      - packages
+    dir: "{{ dir .ArtifactPath }}"
+    cmd: fury push --api-token={{ .Env.FURY_TOKEN }} --account={{ .Env.FURY_ACCOUNT }} {{ .ArtifactName }}
+
+brews:
+  - name: nowplaying
+    repository:
+      owner: aymanbagabas
+      name: homebrew-tap
+      branch: master
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    directory: "."
+    homepage: https://github.com/aymanbagabas/nowplaying
+    description: Read and control the media player that is playing now
+    license: MIT
+    install: |
+      bin.install "now"
+    commit_author:
+      name: Ayman Bagabas
+      email: ayman.bagabas@gmail.com
+    test: |
+      system "#{bin}/now", "--version"
+
+scoops:
+  - name: nowplaying
+    repository:
+      owner: aymanbagabas
+      name: scoop-bucket
+      branch: main
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    homepage: https://github.com/aymanbagabas/nowplaying
+    description: Read and control the media player that is playing now.
+    license: MIT
+    commit_author:
+      name: Ayman Bagabas
+      email: ayman.bagabas@gmail.com
+
+nix:
+  - name: nowplaying
+    ids:
+      - nowplaying
+    repository:
+      owner: aymanbagabas
+      name: nur
+      branch: master
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    homepage: https://github.com/aymanbagabas/nowplaying
+    description: Read and control the media player that is playing now
+    license: mit
+    main_program: now
+    commit_author:
+      name: Ayman Bagabas
+      email: ayman.bagabas@gmail.com
+
+aurs:
+  - name: nowplaying-bin
+    homepage: https://github.com/aymanbagabas/nowplaying
+    description: Read and control the media player that is playing now
+    license: MIT
+    maintainers:
+      - Ayman Bagabas <ayman.bagabas@gmail.com>
+    private_key: "{{ .Env.AUR_KEY }}"
+    git_url: ssh://aur@aur.archlinux.org/nowplaying-bin.git
+    provides:
+      - nowplaying
+    conflicts:
+      - nowplaying
+    commit_author:
+      name: Ayman Bagabas
+      email: ayman.bagabas@gmail.com
+    package: |-
+      install -Dm755 "./now" "${pkgdir}/usr/bin/now"
+      install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/nowplaying/LICENSE"
+
+release:
+  github:
+    owner: aymanbagabas
+    name: nowplaying

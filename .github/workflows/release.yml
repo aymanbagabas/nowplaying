@@ -1,0 +1,153 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  # Publish an existing release to crates.io again, for example after a
+  # registry failure. GoReleaser is skipped because its artifacts exist.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish (e.g. v0.1.0)
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  goreleaser:
+    if: github.event_name == 'push'
+    # A macOS runner: the macOS binaries build natively, because the library
+    # compiles mediaremote-adapter with xcrun clang. zigbuild cross-compiles
+    # the Linux and Windows targets from here.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Zig is the cross linker that cargo-zigbuild drives. GoReleaser's
+      # before hook installs cargo-zigbuild.
+      - uses: mlugg/setup-zig@v2
+
+      # GoReleaser's nix publisher runs `nix-hash` to compute the archive
+      # hashes. Without it, the Nix pipe is skipped and no package reaches
+      # the NUR.
+      - uses: cachix/install-nix-action@v31
+
+      # The `fury` CLI pushes the deb, rpm, and apk packages to Gemfury
+      # (repo.aymanbagabas.com). https://gemfury.com/guide/cli/install/
+      - name: Install Gemfury CLI
+        run: |
+          brew tap gemfury/tap
+          brew trust gemfury/tap
+          brew install fury-cli
+          fury --version
+
+      # The AUR is sometimes down for maintenance. Probe it with the git read
+      # that GoReleaser does. If it fails, skip the aur publisher, so that the
+      # rest of the release still ships.
+      - name: Check AUR availability
+        id: aur
+        env:
+          AUR_KEY: ${{ secrets.AUR_KEY }}
+        run: |
+          key="$(mktemp)"
+          printf '%s\n' "$AUR_KEY" > "$key"
+          chmod 600 "$key"
+          rc=0
+          GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o ConnectTimeout=15 -o BatchMode=yes" \
+            git ls-remote ssh://aur@aur.archlinux.org/nowplaying-bin.git >/dev/null 2>&1 || rc=$?
+          rm -f "$key"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning title=AUR skipped::AUR unreachable (git ls-remote rc=$rc). The aur publisher is skipped; publish it by hand when AUR is back."
+            echo "skip=--skip=aur" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The release notes are the section of CHANGELOG.md for the tag.
+      - name: Read the release notes
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          version="${TAG#v}"
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+            found { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > "$notes"
+          if ! grep -q . "$notes"; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+          echo "NOTES=$notes" >> "$GITHUB_ENV"
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean --release-notes=${{ env.NOTES }} ${{ steps.aur.outputs.skip }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A PAT with write access to homebrew-tap, scoop-bucket, and nur.
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
+          FURY_ACCOUNT: ${{ secrets.FURY_ACCOUNT }}
+          AUR_KEY: ${{ secrets.AUR_KEY }}
+
+      # Keep the archives and packages for a week, for debugging.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+
+  crates:
+    needs: goreleaser
+    # Runs after a successful release, or alone on a manual dispatch.
+    if: ${{ !cancelled() && (needs.goreleaser.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    # Trusted publishing (OIDC) gives a short-lived token, so no
+    # CARGO_REGISTRY_TOKEN secret is necessary. The first version of each
+    # crate must be published by hand before trusted publishing works.
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          # The nowplaying-rs package includes the mediaremote-adapter sources.
+          submodules: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: crates-io-auth
+
+      # Publish nowplaying-rs first, because nowplaying-cli depends on it.
+      # Skip a version that exists, so that a re-run after a partial publish
+      # works. `cargo publish --workspace` stops when one version exists.
+      - name: Publish to crates.io
+        run: |
+          version="${TAG#v}"
+          for crate in nowplaying-rs nowplaying-cli; do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -A 'nowplaying release (github.com/aymanbagabas/nowplaying)' \
+              "https://crates.io/api/v1/crates/$crate/$version")
+            if [ "$status" = 200 ]; then
+              echo "$crate $version is on crates.io already"
+              continue
+            fi
+            cargo publish --package "$crate" --locked
+          done
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}

@@ -20,6 +20,11 @@ exclude = [
     "mediaremote-adapter/src/test/*.m",
 ]
 
+# The public API is the same on every platform, so docs.rs builds Linux only.
+# A macOS build would need xcrun for the adapter, and docs.rs has none.
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+
 # The package name differs because `nowplaying` is taken on crates.io. The
 # code still uses `nowplaying::`.
 [lib]
