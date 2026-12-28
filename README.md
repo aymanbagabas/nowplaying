@@ -27,6 +27,8 @@ now seek +10         go 10 seconds forward (-10 goes back)
 now -p spotify next  use the player whose id contains "spotify"
 now artwork -o cover.jpg   save the artwork of the track
 now artwork > cover.jpg    the same, through a pipe
+now watch            print a line for each change, until Ctrl-C
+now watch --json     the same, one JSON object for each line
 ```
 
 Without `--player`, `now` uses the current player (see the platform notes).
@@ -36,6 +38,14 @@ Positions and durations in the JSON output are in seconds. `repeat` is
 number of tracks on the album. A value that the player does not give is
 `null`, and `genres` and `composers` are empty lists. `rate` is also `null`
 when the player gives 0, which some players do while they are paused.
+
+`now watch` prints a `changed` line for each player and a `current` line
+first. Then it prints a line when a player changes, closes, or becomes the
+current player. A track that plays normally prints nothing. With `--json`,
+each line is an object with an `event` field: `changed` has the fields of
+`now status --json` without `app`, and `removed` and `current` have an `id`
+(`null` when there is no current player). With `-p`, `now watch` prints only
+the lines of the player that the query selects when the line arrives.
 
 `now artwork` writes the image to the file of `-o`, or to stdout when stdout
 is not a terminal. On a terminal, it refuses to write image data unless you
@@ -80,6 +90,30 @@ if let Some(player) = client.current()? {
 
 Run the example with `cargo run -p nowplaying --example status`.
 
+### Events
+
+`Client::watch` returns a `Watch`, an iterator of events. It gives a
+`Changed` event for each player and a `Current` event first. Then it gives an
+event when a player changes, closes, or becomes the current player. A
+position that moves as expected while a track plays gives no event. A drop
+of the `Watch` stops it.
+
+```rust
+for event in client.watch()? {
+    match event? {
+        nowplaying::Event::Changed { id, status } => println!("{id}: {}", status.playback),
+        nowplaying::Event::Removed { id } => println!("{id} closed"),
+        nowplaying::Event::Current(id) => println!("current: {id:?}"),
+        _ => {}
+    }
+}
+```
+
+An ordinary error, such as one player that does not answer, does not stop
+the events. After a fatal error, such as a lost connection, the iterator
+ends. `Watch::next_timeout` waits for an event for a limited time. See
+`cargo run -p nowplaying --example watch`.
+
 ### Artwork
 
 `Player::artwork` returns `Artwork::Bytes` with the image data and its type,
@@ -107,6 +141,8 @@ of the previous track, because they load the image after the title.
 - Apps report the playback position only now and then. While a player plays,
   the library adds the time since the last report.
 - After a seek, some apps report the new position a second or two later.
+- A watch keeps the id of a session until the session closes. A new session
+  gets the first free id.
 - Windows gives the artwork as image data. When an app gives a web address,
   Windows downloads it itself.
 
@@ -140,6 +176,9 @@ of the previous track, because they load the image after the title.
   returns an error when the app starts again. The check and the command
   run in two steps. If the app changes between them, the command goes to the
   new app.
+- A watch runs one `stream` process of the adapter, and the drop of the
+  `Watch` stops it. When the now playing app changes, the watch removes the
+  old app and adds the new one.
 - The adapter tells only whether the app plays. Thus a stopped app shows as
   `paused`, and the library never reports `stopped`.
 - The adapter refuses a command that the app does not support or that it
@@ -154,6 +193,8 @@ of the previous track, because they load the image after the title.
   example `vlc` or `firefox.instance_1_23`, as `playerctl -l` shows it.
 - MPRIS has no current player. The current player is the first one that plays,
   else the first one that is paused, else the first one, in id order.
+- A watch uses its own D-Bus connection and a thread. It reads a player again
+  when the player sends a signal.
 - Players ignore commands that they do not support. The library checks the
   `Can*` properties first and returns `Error::Rejected`.
 - A seek uses `SetPosition`. When the player reports no track id, it uses a

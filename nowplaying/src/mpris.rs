@@ -1,12 +1,22 @@
 //! The MPRIS backend, over the D-Bus session bus.
 //!
 //! See <https://specifications.freedesktop.org/mpris/latest/>.
+//!
+//! A watch reads the signals of the players on a thread with its own
+//! connection, and reads the status of a player again after each signal.
 
 use std::collections::HashMap;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
-use zbus::{Connection, ObjectPath, OwnedVariant, Variant};
+use zbus::export::futures_core::Stream;
+use zbus::message::Type;
+use zbus::{Connection, Message, MessageStream, ObjectPath, OwnedVariant, Variant};
 
+use crate::watch::{Closed, Sink};
 use crate::{
     Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Repeat, Result,
     Status,
@@ -48,16 +58,207 @@ impl Client {
     pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
         Ok(current(players))
     }
+
+    /// The sessions are the bus names of the players.
+    pub fn watch(&self, sink: Sink<String>) -> Result<Watch> {
+        // The signals come on a connection of their own. When the watch
+        // falls behind, a full signal queue then stops only that connection,
+        // and the reads on the other connection go on.
+        let signals = zbus::block_on(zbus::connection::Builder::session().build())?;
+        // Made before the match rules, so that it misses no signal.
+        let stream = MessageStream::from(&signals);
+        for rule in [
+            "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',\
+             member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'",
+            "type='signal',interface='org.freedesktop.DBus.Properties',\
+             member='PropertiesChanged',path='/org/mpris/MediaPlayer2',\
+             arg0='org.mpris.MediaPlayer2.Player'",
+            "type='signal',interface='org.mpris.MediaPlayer2.Player',member='Seeked',\
+             path='/org/mpris/MediaPlayer2'",
+        ] {
+            bus(&signals, "AddMatch", &(rule,))?;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let listener = Listener {
+            conn: self.conn.clone(),
+            sink,
+            owners: Vec::new(),
+        };
+        let thread = {
+            let stop = stop.clone();
+            std::thread::spawn(move || listener.run(stream, &stop))
+        };
+        Ok(Watch {
+            signals,
+            stop,
+            thread: Some(thread),
+        })
+    }
 }
 
-fn players(conn: &Connection) -> Result<Vec<Player>> {
-    let reply = zbus::block_on(conn.call_method(
+/// The thread that reads the signals, which stops on drop.
+pub(crate) struct Watch {
+    signals: Connection,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        // The signal stream ends when its connection closes.
+        let _ = zbus::block_on(self.signals.clone().close());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct Listener {
+    /// The connection for the reads.
+    conn: Connection,
+    sink: Sink<String>,
+    /// The bus names of the players and the unique names that own them.
+    /// Signals come from the unique name.
+    owners: Vec<(String, String)>,
+}
+
+impl Listener {
+    fn run(mut self, mut stream: MessageStream, stop: &AtomicBool) {
+        let end = match self.start() {
+            Ok(()) => loop {
+                let message = zbus::block_on(std::future::poll_fn(|cx| {
+                    Pin::new(&mut stream).poll_next(cx)
+                }));
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
+                let result = match message {
+                    Some(Ok(message)) => self.handle(&message),
+                    Some(Err(err)) => break err.into(),
+                    None => break Error::Platform("the D-Bus connection closed".into()),
+                };
+                if result.is_err() {
+                    return;
+                }
+            },
+            Err(err) => err,
+        };
+        self.sink.fatal(end);
+    }
+
+    /// Reads the players that are there at the start.
+    fn start(&mut self) -> Result<()> {
+        for player in players(&self.conn)? {
+            // A player that went away since the list is gone.
+            if let Ok(owner) = owner(&self.conn, &player.bus_name) {
+                self.add(player.bus_name, owner);
+            }
+        }
+        let names: Vec<String> = self.owners.iter().map(|(name, _)| name.clone()).collect();
+        // A send fails only after the `Watch` is dropped, and the drop also
+        // ends the signal stream, which ends the thread.
+        for name in &names {
+            let _ = self.refresh(name);
+        }
+        let _ = self.current();
+        Ok(())
+    }
+
+    fn handle(&mut self, message: &Message) -> Result<(), Closed> {
+        let header = message.header();
+        if message.message_type() != Type::Signal {
+            return Ok(());
+        }
+        match header.member().map(|m| m.as_str()) {
+            Some("NameOwnerChanged") => {
+                let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>()
+                else {
+                    return Ok(());
+                };
+                if !name.starts_with(PREFIX) {
+                    return Ok(());
+                }
+                if !old.is_empty() || self.owners.iter().any(|(n, o)| *n == name && *o != new) {
+                    self.owners.retain(|(n, _)| *n != name);
+                    self.sink.remove(&name)?;
+                }
+                if !new.is_empty() && !self.owners.iter().any(|(n, _)| *n == name) {
+                    self.add(name.clone(), new);
+                    self.refresh(&name)?;
+                }
+            }
+            Some("PropertiesChanged" | "Seeked") => {
+                let Some(sender) = header.sender() else {
+                    return Ok(());
+                };
+                let names: Vec<String> = self
+                    .owners
+                    .iter()
+                    .filter(|(_, owner)| owner == sender.as_str())
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                for name in &names {
+                    self.refresh(name)?;
+                }
+            }
+            _ => return Ok(()),
+        }
+        self.current()
+    }
+
+    fn add(&mut self, name: String, owner: String) {
+        self.sink.add(name.clone(), &name[PREFIX.len()..]);
+        self.owners.push((name, owner));
+    }
+
+    fn refresh(&mut self, name: &str) -> Result<(), Closed> {
+        let player = Player {
+            app: name[PREFIX.len()..].to_owned(),
+            bus_name: name.to_owned(),
+            conn: self.conn.clone(),
+        };
+        self.sink.update(&name.to_owned(), player.status())
+    }
+
+    /// Selects the current player as `Client::current` does, from the last
+    /// statuses that were sent.
+    fn current(&mut self) -> Result<(), Closed> {
+        let mut names: Vec<&String> = self.sink.keys().collect();
+        names.sort();
+        let statuses: Vec<PlaybackStatus> = names
+            .iter()
+            .map(|name| {
+                self.sink
+                    .last(name)
+                    .map_or_else(Default::default, |s| s.playback)
+            })
+            .collect();
+        let current = choose(&statuses).map(|i| names[i].clone());
+        self.sink.current(current.as_ref())
+    }
+}
+
+fn owner(conn: &Connection, name: &str) -> Result<String> {
+    Ok(bus(conn, "GetNameOwner", &(name,))?.body().deserialize()?)
+}
+
+/// Calls a method of the bus itself.
+fn bus<B>(conn: &Connection, method: &str, body: &B) -> Result<Message>
+where
+    B: zbus::export::serde::Serialize + zbus::DynamicType,
+{
+    Ok(zbus::block_on(conn.call_method(
         Some("org.freedesktop.DBus"),
         "/org/freedesktop/DBus",
         Some("org.freedesktop.DBus"),
-        "ListNames",
-        &(),
-    ))?;
+        method,
+        body,
+    ))?)
+}
+
+fn players(conn: &Connection) -> Result<Vec<Player>> {
+    let reply = bus(conn, "ListNames", &())?;
     let mut names: Vec<String> = reply.body().deserialize()?;
     names.retain(|name| name.starts_with(PREFIX));
     names.sort();
