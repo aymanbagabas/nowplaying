@@ -333,8 +333,18 @@ fn watch(client: &Client, query: Option<&str>, json: bool) -> Result<()> {
 /// is a pipe to `head` that exited.
 #[cfg(unix)]
 fn stdout_closed() -> bool {
+    // A socket gives POLLHUP when only its read side is shut down, and its
+    // reader can still be there. So look only at pipes, and let the next
+    // write find a closed reader of anything else.
+    // SAFETY: `stat` is plain data, and fstat fills it.
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `stat` is a valid buffer for fstat.
+    if unsafe { libc::fstat(libc::STDOUT_FILENO, &mut stat) } != 0
+        || stat.st_mode & libc::S_IFMT != libc::S_IFIFO
+    {
+        return false;
+    }
     // macOS gives POLLHUP for a closed pipe only when POLLIN is asked for.
-    // A terminal can give POLLIN for a key press, so look only for HUP and ERR.
     let mut fd = libc::pollfd {
         fd: libc::STDOUT_FILENO,
         events: libc::POLLIN,
