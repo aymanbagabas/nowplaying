@@ -2,3 +2,11 @@
 resolver = "3"
 members = ["nowplaying", "now"]
 
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/aymanbagabas/nowplaying"
+readme = "README.md"
+

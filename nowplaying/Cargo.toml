@@ -1,8 +1,16 @@
 [package]
-name = "nowplaying"
-version = "0.1.0"
-edition = "2024"
+name = "nowplaying-rs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# The package includes the BSD-3-Clause sources of mediaremote-adapter, and
+# macOS builds embed them.
+license = "MIT AND BSD-3-Clause"
+repository.workspace = true
+readme.workspace = true
 description = "Read and control media players with the native API of each operating system"
+keywords = ["media", "now-playing", "mpris", "mediaremote", "smtc"]
+categories = ["multimedia", "os::macos-apis", "os::windows-apis", "os::unix-apis", "api-bindings"]
 # Leave out the development files of the mediaremote-adapter submodule.
 exclude = [
     "mediaremote-adapter/.*",
@@ -11,6 +19,11 @@ exclude = [
     "mediaremote-adapter/scripts",
     "mediaremote-adapter/src/test/*.m",
 ]
+
+# The package name differs because `nowplaying` is taken on crates.io. The
+# code still uses `nowplaying::`.
+[lib]
+name = "nowplaying"
 
 [target."cfg(windows)".dependencies]
 windows = { version = "0.101.0", features = ["Media_Control", "Foundation", "Foundation_Collections", "Storage_Streams"] }

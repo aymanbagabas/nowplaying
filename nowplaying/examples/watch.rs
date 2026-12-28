@@ -1,6 +1,6 @@
 //! Prints a line for each change to the media players, until Ctrl-C.
 //!
-//! Run it with `cargo run -p nowplaying --example watch`. Then play, pause or
+//! Run it with `cargo run -p nowplaying-rs --example watch`. Then play, pause or
 //! seek in a player, or start or close one.
 
 use nowplaying::{Client, Event};

@@ -1,7 +1,7 @@
 //! Saves the artwork of the current player to a file. When the player gives
 //! only an address, such as a web address, it prints the address.
 //!
-//! Run it with `cargo run -p nowplaying --example artwork -- cover.jpg`.
+//! Run it with `cargo run -p nowplaying-rs --example artwork -- cover.jpg`.
 
 use nowplaying::{Artwork, Client};
 

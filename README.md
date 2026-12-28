@@ -14,8 +14,11 @@ On other platforms, `Client::new` returns `Error::UnsupportedPlatform`.
 ## CLI
 
 ```sh
-cargo install --path now
+cargo install nowplaying-cli
 ```
+
+The package installs the `now` command. To build it from a clone, run
+`cargo install --path now`.
 
 ```text
 now                  show the track of the current player
@@ -97,6 +100,13 @@ with commas between the entries. Each redirect gets the same check.
 
 ## Library
 
+```sh
+cargo add nowplaying-rs
+```
+
+The package is `nowplaying-rs`, because `nowplaying` is taken on crates.io.
+The code uses the name `nowplaying`.
+
 ```rust
 let client = nowplaying::Client::new()?;
 if let Some(player) = client.current()? {
@@ -106,7 +116,7 @@ if let Some(player) = client.current()? {
 }
 ```
 
-Run the example with `cargo run -p nowplaying --example status`.
+Run the example with `cargo run -p nowplaying-rs --example status`.
 
 ### Events
 
@@ -130,7 +140,7 @@ for event in client.watch()? {
 An ordinary error, such as one player that does not answer, does not stop
 the events. After a fatal error, such as a lost connection, the iterator
 ends. `Watch::next_timeout` waits for an event for a limited time. See
-`cargo run -p nowplaying --example watch`.
+`cargo run -p nowplaying-rs --example watch`.
 
 ### Artwork
 
@@ -145,7 +155,7 @@ address.
 The library reads only the native API of each operating system, and it does
 no network I/O. Thus it returns a web address as `Artwork::Url`. To get the
 image, download the address with an HTTP client, as `now` does. See
-`cargo run -p nowplaying --example artwork -- cover.jpg`.
+`cargo run -p nowplaying-rs --example artwork -- cover.jpg`.
 
 Just after a track change, some players still give no artwork or the artwork
 of the previous track, because they load the image after the title.
@@ -228,3 +238,9 @@ of the previous track, because they load the image after the title.
   rustup target add x86_64-unknown-linux-musl
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --target x86_64-unknown-linux-musl --no-default-features
   ```
+
+## License
+
+MIT License. See [LICENSE](LICENSE). On macOS, the library builds and embeds
+mediaremote-adapter, which has the BSD 3-Clause License. See
+`nowplaying/mediaremote-adapter/LICENSE`.
