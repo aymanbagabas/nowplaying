@@ -294,8 +294,7 @@ fn non_empty(s: HSTRING) -> Option<String> {
     (!s.trim().is_empty()).then_some(s)
 }
 
-fn ticks_to_duration(ticks: i64) -> Duration {
-    let ticks = ticks.max(0) as u64;
+fn ticks_to_duration(ticks: u64) -> Duration {
     Duration::new(
         ticks / TICKS_PER_SECOND as u64,
         (ticks % TICKS_PER_SECOND as u64 * 100) as u32,
@@ -312,7 +311,7 @@ struct Timeline {
 
 impl Timeline {
     fn duration(&self) -> Option<Duration> {
-        (self.end > self.start).then(|| ticks_to_duration(self.end - self.start))
+        (self.end > self.start).then(|| ticks_to_duration(self.end.abs_diff(self.start)))
     }
 
     /// Apps report the position only now and then, so while the player plays
@@ -326,7 +325,7 @@ impl Timeline {
             position = position.saturating_add(((now - self.updated) as f64 * rate) as i64);
         }
         Some(ticks_to_duration(
-            position.clamp(self.start, self.end) - self.start,
+            position.clamp(self.start, self.end).abs_diff(self.start),
         ))
     }
 }
@@ -370,7 +369,19 @@ mod tests {
             timeline().position(true, 1.0, now),
             Some(Duration::from_secs(180))
         );
-        // An app can publish any rate. A huge one must not overflow.
+        // An app can publish any rate or timeline. Extreme values must not
+        // overflow.
+        let wide = Timeline {
+            start: i64::MIN,
+            end: i64::MAX,
+            position: 0,
+            updated: 0,
+        };
+        assert_eq!(wide.duration(), Some(ticks_to_duration(u64::MAX)));
+        assert_eq!(
+            wide.position(false, 1.0, now),
+            Some(ticks_to_duration(1 << 63))
+        );
         assert_eq!(
             timeline().position(true, 1e300, now),
             Some(Duration::from_secs(180))
