@@ -276,14 +276,21 @@ impl Worker {
             .iter()
             .map(|p| take(&mut old, |t| t.player.session == p.session))
             .collect();
+        // Match every session on state before any falls back to the order,
+        // so that a new session cannot take the key of a live one.
+        for (key, player) in keys.iter_mut().zip(&players) {
+            if key.is_none()
+                && let Ok(wanted) = fingerprint(&player.session)
+            {
+                *key = take(&mut old, |t| {
+                    t.player.app == player.app
+                        && fingerprint(&t.player.session).is_ok_and(|f| f == wanted)
+                });
+            }
+        }
         for (key, player) in keys.iter_mut().zip(&players) {
             if key.is_none() {
-                let same_app = |t: &Tracked| t.player.app == player.app;
-                let wanted = fingerprint(&player.session).ok();
-                *key = take(&mut old, |t| {
-                    same_app(t) && wanted.is_some() && fingerprint(&t.player.session).ok() == wanted
-                })
-                .or_else(|| take(&mut old, same_app));
+                *key = take(&mut old, |t| t.player.app == player.app);
             }
         }
         for tracked in old.into_iter().flatten() {
