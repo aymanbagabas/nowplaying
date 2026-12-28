@@ -176,8 +176,9 @@ of the previous track, because they load the image after the title.
   returns an error when the app starts again. The check and the command
   run in two steps. If the app changes between them, the command goes to the
   new app.
-- A watch runs one `stream` process of the adapter, and the drop of the
-  `Watch` stops it. When the now playing app changes, the watch removes the
+- A watch runs two `/usr/bin/perl` processes: the `stream` process of the
+  adapter and a small guard process. The guard stops the adapter if `now`
+  dies. The drop of the `Watch` stops both. When the now playing app changes, the watch removes the
   old app and adds the new one.
 - The adapter tells only whether the app plays. Thus a stopped app shows as
   `paused`, and the library never reports `stopped`.

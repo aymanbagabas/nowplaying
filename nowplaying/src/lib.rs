@@ -94,8 +94,9 @@ impl Client {
     /// # Ok::<(), nowplaying::Error>(())
     /// ```
     ///
-    /// The listener runs on its own thread. On macOS, it also runs one
-    /// `/usr/bin/perl` process, which stops when the `Watch` is dropped.
+    /// The listener runs on its own thread. On macOS, it also runs two
+    /// `/usr/bin/perl` processes: the adapter and a guard that stops the
+    /// adapter if this process dies. Both stop when the `Watch` is dropped.
     pub fn watch(&self) -> Result<Watch> {
         let (tx, rx) = std::sync::mpsc::channel();
         let backend = self.inner.watch(watch::Sink::new(tx))?;
