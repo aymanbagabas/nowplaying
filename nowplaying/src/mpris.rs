@@ -156,10 +156,14 @@ impl Listener {
             }
         }
         let names: Vec<String> = self.owners.iter().map(|(name, _)| name.clone()).collect();
-        // A send fails only after the `Watch` is dropped, and the drop also
-        // ends the signal stream, which ends the thread.
+        // A send fails only after the `Watch` is dropped. Then stop at once,
+        // because each read of a player that does not answer takes 3 s and
+        // the drop waits for this thread. The drop also ends the signal
+        // stream, which ends the thread.
         for name in &names {
-            let _ = self.refresh(name);
+            if self.refresh(name).is_err() {
+                return Ok(());
+            }
         }
         let _ = self.current();
         Ok(())
