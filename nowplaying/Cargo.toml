@@ -18,24 +18,9 @@ windows = { version = "0.101.0", features = ["Media_Control", "Foundation", "Fou
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
 base64 = "0.23.1"
 libc = "0.2.192"
-# Only MPRIS players give artwork as a web address.
-ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"], optional = true }
-url = { version = "2.5.9", optional = true }
 zbus = "6.9.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 base64 = "0.23.1"
 libc = "0.2.192"
 serde_json = "1.0.157"
-
-[features]
-# Download artwork that a player gives only as a web address.
-http = ["dep:ureq", "dep:url"]
-
-[package.metadata.docs.rs]
-all-features = true
-rustdoc-args = ["--cfg", "docsrs"]
-
-[[example]]
-name = "artwork"
-required-features = ["http"]

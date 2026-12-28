@@ -7,6 +7,9 @@ use clap::{Parser, Subcommand};
 use nowplaying::{Artwork, Client, Player, Status};
 use serde::Serialize;
 
+#[cfg(all(feature = "http", mpris))]
+mod http;
+
 /// Read and control the media player that is playing now.
 #[derive(Parser)]
 #[command(version)]
@@ -97,7 +100,7 @@ fn main() -> ExitCode {
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn run(cli: Cli) -> Result<()> {
-    let client = client()?;
+    let client = Client::new()?;
     let command = cli.command.unwrap_or(Cmd::Status);
     if let Cmd::List = command {
         return list(&client, cli.json);
@@ -134,69 +137,36 @@ fn run(cli: Cli) -> Result<()> {
     Ok(())
 }
 
-fn client() -> Result<Client> {
-    #[allow(unused_mut)]
-    let mut builder = Client::builder();
-    #[cfg(feature = "http")]
-    if let Some(proxy) = env_proxy() {
-        builder = builder.proxy(proxy);
-    }
-    Ok(builder.build()?)
-}
-
-/// Reads the proxy from the environment. A bad address only gives a
-/// warning, because most commands never use the proxy.
-#[cfg(feature = "http")]
-fn env_proxy() -> Option<nowplaying::Proxy> {
-    // Read one name of each pair, because names ignore case on Windows.
-    let var = |upper: &str| {
-        std::env::var(upper)
-            .or_else(|_| std::env::var(upper.to_lowercase()))
-            .ok()
-    };
-    let mut proxy = ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"]
-        .into_iter()
-        .find_map(|name| {
-            let url = var(name)?;
-            let url = url.trim();
-            if url.is_empty() {
-                return None;
-            }
-            nowplaying::Proxy::new(url)
-                .inspect_err(|err| {
-                    warn!("now: ignoring {name}: {err}");
-                })
-                .ok()
-        })?;
-    let no_proxy = var("NO_PROXY").unwrap_or_default();
-    for pattern in no_proxy.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        proxy = proxy.no_proxy(pattern);
-    }
-    Some(proxy)
-}
-
 fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
+    const TERMINAL: &str = "refusing to write image data to a terminal; use -o FILE or -o -";
     let artwork = player.artwork()?.ok_or("the player has no artwork")?;
-    let terminal = std::io::stdout().is_terminal();
-    let to_stdout = output.is_none_or(|path| path == Path::new("-"));
-    match artwork {
+    let terminal = output.is_none() && std::io::stdout().is_terminal();
+    let data = match artwork {
+        Artwork::Bytes { .. } if terminal => Err(TERMINAL)?,
+        Artwork::Bytes { data, .. } => data,
+        // Check the terminal before the download, which can take a while.
+        #[cfg(all(feature = "http", mpris))]
+        Artwork::Url(url) if http::is_web(&url) => {
+            if terminal {
+                Err(TERMINAL)?
+            }
+            http::download(&url)?
+        }
         // A pipe or a file expects image data, so give the address only to
         // a person.
-        Artwork::Url(url) if output.is_none() && terminal => out!("{url}")?,
+        Artwork::Url(url) if terminal => return Ok(out!("{url}")?),
         Artwork::Url(url) => Err(format!("the artwork is only available as a URL: {url}"))?,
-        Artwork::Bytes { .. } if output.is_none() && terminal => {
-            Err("refusing to write image data to a terminal; use -o FILE or -o -")?
+        _ => Err("unknown artwork kind")?,
+    };
+    match output.filter(|&path| path != Path::new("-")) {
+        Some(path) => {
+            std::fs::write(path, data).map_err(|err| format!("{}: {err}", path.display()))?
         }
-        Artwork::Bytes { data, .. } if to_stdout => {
+        None => {
             let mut out = std::io::stdout().lock();
             out.write_all(&data)?;
             out.flush()?;
         }
-        Artwork::Bytes { data, .. } => {
-            let path = output.expect("checked above");
-            std::fs::write(path, data).map_err(|err| format!("{}: {err}", path.display()))?;
-        }
-        _ => Err("unknown artwork kind")?,
     }
     Ok(())
 }

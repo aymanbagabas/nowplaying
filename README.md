@@ -43,12 +43,29 @@ give `-o -`. When the player gives an address that `now` cannot read, it
 prints the address on a terminal, and fails otherwise.
 
 On Linux and BSD, `now` downloads artwork that a player gives as a web
-address. It sends the download through the proxy in `ALL_PROXY`,
-`HTTPS_PROXY` or `HTTP_PROXY` (the first one that is set), and connects
-directly to the hosts in `NO_PROXY`. `NO_PROXY` takes domains (which include
-their subdomains), addresses, ranges such as `10.0.0.0/8`, `host:port` and
-`*`. When an address is not valid, `now` prints a warning and tries the next
-variable.
+address. The `http` feature of `now` does the download, and it is on by
+default. Downloads use the certificates of the system, follow up to 10
+redirects, and must return an image of at most 32 MiB. To build `now`
+without downloads, run `cargo install --path now --no-default-features`.
+
+`now` reads the proxy settings only when it downloads, through
+[ureq](https://docs.rs/ureq). It uses the first valid address in
+`ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY`. For each variable, it reads the
+uppercase name first, then the lowercase name. It ignores an address that is
+not valid, and it gives no warning. The proxy can be `http` (the default),
+`https`, `socks4`, `socks4a`, `socks5`, `socks` (the same as `socks5`) or
+`socks5h`. With `socks5h`, the proxy finds the IP address of the host.
+
+`now` connects directly to the hosts in `NO_PROXY` (or `no_proxy`), a list
+with commas between the entries. Each redirect gets the same check.
+
+- `localhost`, `127.0.0.1` or `::1` matches only that host.
+- `.example.com` and `*.example.com` match the subdomains of `example.com`,
+  but not `example.com`.
+- `img*` matches the hosts that start with `img`.
+- `*` matches all hosts.
+
+`NO_PROXY` does not accept address ranges, such as `10.0.0.0/8`, or ports.
 
 ## Library
 
@@ -73,25 +90,10 @@ local files and `data:` addresses. A local file is an absolute path, or a
 `localhost`. `Metadata::art_url` shows the address, but not a `data:`
 address.
 
-Turn on the `http` feature to download web addresses. Only MPRIS players give
-them, so on Windows and macOS the feature adds no dependencies, and the proxy
-has no effect. The client connects directly unless you give it a proxy; the
-library never reads proxy settings from the environment:
-
-```rust
-let proxy = nowplaying::Proxy::new("socks5://127.0.0.1:1080")?
-    .no_proxy("localhost")
-    .no_proxy("10.0.0.0/8");
-let client = nowplaying::Client::builder().proxy(proxy).build()?;
-```
-
-The proxy can be `http` (the default), `https`, `socks4`, `socks4a`, `socks5`,
-`socks` (the same as `socks5`) or `socks5h`. With `socks5h`, the proxy finds
-the IP address of the host.
-`Proxy::no_proxy` follows the `NO_PROXY` rules of curl. Downloads use the
-certificates of the system, follow up to 10 redirects, and must return an
-image. See
-`cargo run -p nowplaying --features http --example artwork -- cover.jpg`.
+The library reads only the native API of each operating system, and it does
+no network I/O. Thus it returns a web address as `Artwork::Url`. To get the
+image, download the address with an HTTP client, as `now` does. See
+`cargo run -p nowplaying --example artwork -- cover.jpg`.
 
 Just after a track change, some players still give no artwork or the artwork
 of the previous track, because they load the image after the title.
@@ -158,9 +160,9 @@ of the previous track, because they load the image after the title.
   relative `Seek` instead. A seek past the end of the track returns
   `Error::Rejected`, because there `SetPosition` does nothing and `Seek` skips
   to the next track.
-- Without the `http` feature, the library has no C dependency. To build a
-  Linux binary on Windows, use the musl target with the bundled linker, and
-  leave out the TLS code of the `http` feature, which needs a C compiler:
+- The library has no C dependency. The TLS code of the `http` feature of
+  `now` needs a C compiler. To build a Linux binary on Windows, use the musl
+  target with the bundled linker, and leave out the `http` feature:
 
   ```sh
   rustup target add x86_64-unknown-linux-musl

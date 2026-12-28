@@ -10,11 +10,17 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
-nowplaying = { version = "0.1.0", path = "../nowplaying", default-features = false }
+nowplaying = { version = "0.1.0", path = "../nowplaying" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 
+# Only MPRIS players give artwork as a web address. build.rs repeats this
+# list for the `mpris` cfg.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"], optional = true }
+
 [features]
 default = ["http"]
-# Download artwork from the web, through the proxy settings.
-http = ["nowplaying/http"]
+# Download artwork that a player gives only as a web address, through the
+# proxy settings.
+http = ["dep:ureq"]

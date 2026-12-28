@@ -1,23 +1,14 @@
-//! Saves the artwork of the current player to a file, and downloads it when
-//! the player gives only a web address.
+//! Saves the artwork of the current player to a file. When the player gives
+//! only an address, such as a web address, it prints the address.
 //!
-//! Run it with
-//! `cargo run -p nowplaying --features http --example artwork -- cover.jpg`.
-//! Add a proxy address, such as `socks5://127.0.0.1:1080`, as a second
-//! argument to download through it.
+//! Run it with `cargo run -p nowplaying --example artwork -- cover.jpg`.
 
-use nowplaying::{Artwork, Client, Proxy};
+use nowplaying::{Artwork, Client};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let path = args.next().ok_or("usage: artwork FILE [PROXY]")?;
+    let path = std::env::args().nth(1).ok_or("usage: artwork FILE")?;
 
-    let mut builder = Client::builder();
-    if let Some(proxy) = args.next() {
-        builder = builder.proxy(Proxy::new(&proxy)?.no_proxy("localhost"));
-    }
-    let client = builder.build()?;
-
+    let client = Client::new()?;
     let player = client.current()?.ok_or("no media player is active")?;
     match player.artwork()? {
         Some(Artwork::Bytes { mime, data }) => {
