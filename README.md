@@ -60,7 +60,8 @@ the image type, or `bin` when the type is not known. A missing value is
 empty, and `{{` and `}}` give braces. In a value, `/` and control characters
 become `_`, and on Windows `\ : * ? " < > |` do too. On Windows, a final
 `.` or space becomes `_`, and a device name such as `NUL` gets a `_`. When an
-empty value makes a relative template start with `/`, `now` fails. With a
+empty value changes where the path starts, for example from a relative path
+to `/` or to a network path on Windows, `now` fails. With a
 template, `now` prints the name of the file that it writes. A name without
 braces is used as it is.
 
