@@ -37,6 +37,10 @@ mod platform;
 #[path = "unsupported.rs"]
 mod platform;
 
+mod watch;
+
+pub use watch::{Event, Watch};
+
 /// The largest artwork that the library reads, in bytes.
 const MAX_ARTWORK: u64 = 32 << 20;
 
@@ -77,6 +81,26 @@ impl Client {
         let ids: Vec<&str> = players.iter().map(Player::id).collect();
         let index = find_index(&ids, query)?;
         Ok(players.swap_remove(index))
+    }
+
+    /// Starts a listener for changes to the players. See [`Watch`] for the
+    /// events that it gives.
+    ///
+    /// ```no_run
+    /// let client = nowplaying::Client::new()?;
+    /// for event in client.watch()? {
+    ///     println!("{:?}", event?);
+    /// }
+    /// # Ok::<(), nowplaying::Error>(())
+    /// ```
+    ///
+    /// The listener runs on its own thread. On macOS, it also runs two
+    /// `/usr/bin/perl` processes: the adapter and a guard that stops the
+    /// adapter if this process dies. Both stop when the `Watch` is dropped.
+    pub fn watch(&self) -> Result<Watch> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let backend = self.inner.watch(watch::Sink::new(tx))?;
+        Ok(Watch::new(rx, backend))
     }
 }
 

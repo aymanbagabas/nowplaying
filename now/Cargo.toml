@@ -14,6 +14,9 @@ nowplaying = { version = "0.1.0", path = "../nowplaying" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.192"
+
 # Only MPRIS players give artwork as a web address. build.rs repeats this
 # list for the `mpris` cfg.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]

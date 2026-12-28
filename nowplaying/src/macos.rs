@@ -7,16 +7,22 @@
 //!
 //! The adapter sees and controls only the app that the system selects as the
 //! now playing app, so there is at most one player.
+//!
+//! A watch runs the adapter's `stream` function, which prints the now
+//! playing information each time that it changes.
 
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::process::Command as Process;
+use std::process::{Child, Command as Process, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
+use crate::watch::{Closed, Sink};
 use crate::{
     Artwork, Capabilities, Command, Error, MAX_ARTWORK, MediaType, Metadata, PlaybackStatus,
     Repeat, Result, Status,
@@ -65,6 +71,145 @@ impl Client {
     pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
         Ok((!players.is_empty()).then_some(0))
     }
+
+    /// The sessions are the processes of the now playing apps.
+    pub fn watch(&self, sink: Sink<i64>) -> Result<Watch> {
+        self.adapter.repair()?;
+        let mut child = Process::new("/usr/bin/perl")
+            .args(["-e", ORPHAN_GUARD, "--"])
+            .arg(&self.adapter.script)
+            .arg(&self.adapter.framework)
+            .args(["stream", "--micros", "--no-diff"])
+            .args(["--no-artwork", "--allow-missing-title"])
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| Error::Platform(format!("cannot run /usr/bin/perl: {err}").into()))?;
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let stderr = child.stderr.take().expect("stderr is piped");
+        // Read stderr all the time, so that a full pipe never blocks the
+        // adapter.
+        let errors = std::thread::spawn(move || tail(stderr));
+        let reader = std::thread::spawn(move || stream(BufReader::new(stdout), sink, errors));
+        Ok(Watch {
+            child,
+            reader: Some(reader),
+        })
+    }
+}
+
+/// Runs the adapter script, given as the first argument, in a process that
+/// stops when the stdin pipe closes. The kernel closes the pipe when this
+/// process ends, even when a signal ends it and `Watch::drop` never runs.
+/// A forked watcher waits for the end of stdin, then stops the adapter. It
+/// closes its copies of stdout and stderr, so that the stream still ends
+/// when the adapter ends by itself.
+const ORPHAN_GUARD: &str = r#"
+my $adapter = $$;
+my $watcher = fork() // die "fork: $!";
+if ($watcher == 0) {
+    close STDOUT;
+    close STDERR;
+    1 while sysread(STDIN, my $buf, 4096);
+    kill "KILL", $adapter if getppid() == $adapter;
+    exit 0;
+}
+close STDIN;
+$0 = shift @ARGV;
+do $0;
+die $@ if $@;
+"#;
+
+/// The adapter `stream` process, which stops on drop.
+pub(crate) struct Watch {
+    child: Child,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // The output pipes close when the process ends, so the reader
+        // thread ends too.
+        drop(self.child.stdin.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+/// Reads the lines of the adapter `stream` function until it ends.
+fn stream(lines: impl BufRead, mut sink: Sink<i64>, errors: JoinHandle<String>) {
+    for line in lines.lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(err) => {
+                return sink.fatal(Error::Platform(
+                    format!("cannot read the mediaremote-adapter stream: {err}").into(),
+                ));
+            }
+        };
+        if !line.trim().is_empty() && on_line(&mut sink, &line, now_micros()).is_err() {
+            return;
+        }
+    }
+    let stderr = errors.join().unwrap_or_default();
+    sink.fatal(Error::Platform(
+        format!("the mediaremote-adapter stream stopped: {}", stderr.trim()).into(),
+    ));
+}
+
+/// Handles one line of the stream. A new process is a new player, even for
+/// the same app.
+fn on_line(sink: &mut Sink<i64>, line: &str, now: i64) -> Result<(), Closed> {
+    let info = match parse_stream(line) {
+        Ok(info) => info,
+        Err(err) => return sink.error(err),
+    };
+    let pid = info.as_ref().map(|info| info.pid);
+    let old = sink.keys().next().copied();
+    if let Some(old) = old
+        && Some(old) != pid
+    {
+        sink.remove(&old)?;
+    }
+    if let Some(info) = info {
+        sink.add(info.pid, &info.app());
+        sink.update(&info.pid, Ok(info.status(now)))?;
+    }
+    sink.current(pid.as_ref())
+}
+
+/// Reads a line of `stream --no-diff`, which has the form
+/// `{"type":"data","diff":false,"payload":{...}}`. The payload is what `get`
+/// prints, or an empty object when there is no now playing app.
+fn parse_stream(line: &str) -> Result<Option<Info>> {
+    let invalid = |what: &str| {
+        Error::Platform(format!("mediaremote-adapter printed {what}: {}", line.trim()).into())
+    };
+    let mut value: Value = serde_json::from_str(line).map_err(|_| invalid("invalid JSON"))?;
+    match value.get_mut("payload").map(Value::take) {
+        Some(Value::Object(map)) if map.is_empty() => Ok(None),
+        Some(payload) => Info::new(payload, line),
+        None => Err(invalid("no payload")),
+    }
+}
+
+/// Keeps the last 4 KiB that `reader` gives, until it ends.
+fn tail(mut reader: impl Read) -> String {
+    const MAX: usize = 4096;
+    let mut buf = [0; MAX];
+    let mut tail = Vec::new();
+    while let Ok(n @ 1..) = reader.read(&mut buf) {
+        tail.extend_from_slice(&buf[..n]);
+        if tail.len() > MAX {
+            tail.drain(..tail.len() - MAX);
+        }
+    }
+    String::from_utf8_lossy(&tail).into_owned()
 }
 
 pub(crate) struct Player {
@@ -180,19 +325,27 @@ impl Adapter {
         Info::parse(&self.run(&args, "get")?)
     }
 
+    /// The Perl command that runs an adapter function, which comes as more
+    /// arguments.
+    fn command(&self) -> Process {
+        let mut command = Process::new("/usr/bin/perl");
+        command
+            .arg(&self.script)
+            .arg(&self.framework)
+            // The adapter takes its options from the environment, and Perl
+            // reads settings such as PERL5OPT from it, so give it none.
+            .env_clear();
+        command
+    }
+
     /// Runs an adapter function and returns its output. `name` is the
     /// command that `Error::Rejected` reports.
     fn run(&self, args: &[&str], name: &'static str) -> Result<String> {
         self.repair()?;
-        let output = Process::new("/usr/bin/perl")
-            .arg(&self.script)
-            .arg(&self.framework)
-            .args(args)
-            // The adapter takes its options from the environment, and Perl
-            // reads settings such as PERL5OPT from it, so give it none.
-            .env_clear()
-            .output()
-            .map_err(|err| Error::Platform(format!("cannot run /usr/bin/perl: {err}").into()))?;
+        let output =
+            self.command().args(args).output().map_err(|err| {
+                Error::Platform(format!("cannot run /usr/bin/perl: {err}").into())
+            })?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
             if stderr.contains("is not supported by") || stderr.contains("is disabled with") {
@@ -256,10 +409,21 @@ struct Info {
 
 impl Info {
     fn parse(json: &str) -> Result<Option<Self>> {
+        let value = serde_json::from_str(json).map_err(|_| {
+            Error::Platform(
+                format!("mediaremote-adapter printed invalid JSON: {}", json.trim()).into(),
+            )
+        })?;
+        Self::new(value, json)
+    }
+
+    /// Reads a `get` dictionary. `json` is the text that it came from, for
+    /// the errors.
+    fn new(value: Value, json: &str) -> Result<Option<Self>> {
         let invalid = |what: &str| {
             Error::Platform(format!("mediaremote-adapter printed {what}: {}", json.trim()).into())
         };
-        let map = match serde_json::from_str(json).map_err(|_| invalid("invalid JSON"))? {
+        let map = match value {
             Value::Null => return Ok(None),
             Value::Object(map) => map,
             _ => return Err(invalid("unexpected JSON")),
@@ -680,6 +844,74 @@ mod tests {
         assert_eq!(status.playback, PlaybackStatus::Paused);
         assert_eq!(status.position, Some(Duration::from_secs(5)));
         assert_eq!(status.capabilities, Capabilities::default());
+    }
+
+    fn events(rx: &std::sync::mpsc::Receiver<crate::watch::Message>) -> Vec<String> {
+        rx.try_iter()
+            .map(|message| match message {
+                crate::watch::Message::Event(Ok(event)) => match event {
+                    crate::Event::Changed { id, status } => format!(
+                        "changed {id} {} {:?}",
+                        status.playback,
+                        status.metadata.title.as_deref()
+                    ),
+                    crate::Event::Removed { id } => format!("removed {id}"),
+                    crate::Event::Current(id) => format!("current {id:?}"),
+                },
+                crate::watch::Message::Event(Err(_)) => "error".into(),
+                crate::watch::Message::Fatal(_) => "fatal".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stream_lines_give_events() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut sink = Sink::new(tx);
+        let line = |pid: i64, title: &str, playing: bool| {
+            format!(
+                r#"{{"type":"data","diff":false,"payload":{{"playbackRate":1,
+                "timestampEpochMicros":1000000000,"elapsedTimeMicros":5000000,
+                "playing":{playing},"processIdentifier":{pid},
+                "bundleIdentifier":"com.apple.WebKit.GPU",
+                "parentApplicationBundleIdentifier":"com.apple.Safari","title":"{title}"}}}}"#
+            )
+        };
+        let now = 1_000 * SECOND;
+        for line in [
+            line(7, "A", true),
+            // Only the time moved on.
+            line(7, "A", true),
+            line(7, "A", false),
+            // Another process of the same app is another player.
+            line(8, "B", false),
+            r#"{"type":"data","diff":false,"payload":{}}"#.into(),
+            "not json".into(),
+        ] {
+            on_line(&mut sink, &line, now).unwrap();
+        }
+        assert_eq!(
+            events(&rx),
+            [
+                r#"changed com.apple.Safari playing Some("A")"#,
+                r#"current Some("com.apple.Safari")"#,
+                r#"changed com.apple.Safari paused Some("A")"#,
+                "removed com.apple.Safari",
+                r#"changed com.apple.Safari paused Some("B")"#,
+                "removed com.apple.Safari",
+                "current None",
+                "error",
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_with_no_app_gives_no_current_player() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut sink = Sink::new(tx);
+        on_line(&mut sink, r#"{"type":"data","diff":false,"payload":{}}"#, 0).unwrap();
+        assert!(parse_stream(r#"{"type":"data"}"#).is_err());
+        assert_eq!(events(&rx), ["current None"]);
     }
 
     #[test]

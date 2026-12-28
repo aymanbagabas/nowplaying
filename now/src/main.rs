@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use nowplaying::{Artwork, Client, Player, Status};
+use nowplaying::{Artwork, Client, Event, Player, Status};
 use serde::Serialize;
 
 #[cfg(all(feature = "http", mpris))]
@@ -18,7 +18,7 @@ struct Cli {
     #[arg(short, long, global = true)]
     player: Option<String>,
 
-    /// Print JSON (for `status` and `list`).
+    /// Print JSON (for `status`, `list` and `watch`).
     #[arg(long, global = true)]
     json: bool,
 
@@ -32,6 +32,14 @@ enum Cmd {
     Status,
     /// List all players.
     List,
+    /// Print a line for each change to the players, until Ctrl-C.
+    ///
+    /// It starts with a `changed` line for each player and a `current` line.
+    /// Then it prints `changed ID STATE TITLE`, `removed ID`, or
+    /// `current ID` when something changes. A track that plays normally
+    /// prints nothing. With `-p`, it prints only the lines of the player
+    /// that the query matches at the time of the line.
+    Watch,
     /// Start playback.
     Play,
     /// Pause playback.
@@ -102,8 +110,10 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn run(cli: Cli) -> Result<()> {
     let client = Client::new()?;
     let command = cli.command.unwrap_or(Cmd::Status);
-    if let Cmd::List = command {
-        return list(&client, cli.json);
+    match command {
+        Cmd::List => return list(&client, cli.json),
+        Cmd::Watch => return watch(&client, cli.player.as_deref(), cli.json),
+        _ => (),
     }
 
     let player = match &cli.player {
@@ -112,7 +122,7 @@ fn run(cli: Cli) -> Result<()> {
     };
     match command {
         Cmd::Status => status(&player, cli.json)?,
-        Cmd::List => unreachable!(),
+        Cmd::List | Cmd::Watch => unreachable!(),
         Cmd::Play => player.play()?,
         Cmd::Pause => player.pause()?,
         Cmd::Toggle => player.toggle()?,
@@ -176,7 +186,12 @@ fn status(player: &Player, json: bool) -> Result<()> {
     if json {
         out!(
             "{}",
-            serde_json::to_string_pretty(&JsonStatus::new(player, &status, None))?
+            serde_json::to_string_pretty(&JsonStatus::new(
+                player.id(),
+                Some(player.app()),
+                &status,
+                None
+            ))?
         )?;
         return Ok(());
     }
@@ -245,7 +260,9 @@ fn list(client: &Client, json: bool) -> Result<()> {
     if json {
         let rows: Vec<_> = rows
             .iter()
-            .map(|(player, status, current)| JsonStatus::new(player, status, Some(*current)))
+            .map(|(player, status, current)| {
+                JsonStatus::new(player.id(), Some(player.app()), status, Some(*current))
+            })
             .collect();
         out!("{}", serde_json::to_string_pretty(&rows)?)?;
         return Ok(());
@@ -262,6 +279,118 @@ fn list(client: &Client, json: bool) -> Result<()> {
     Ok(())
 }
 
+fn watch(client: &Client, query: Option<&str>, json: bool) -> Result<()> {
+    let mut watch = client.watch()?;
+    // The players that are there now, for the `-p` query.
+    let mut live: Vec<String> = Vec::new();
+    loop {
+        // Events can stop for a long time, so look for a closed stdout
+        // between them. Else `now watch | head -1` waits for the next event.
+        let Some(event) = watch.next_timeout(Duration::from_millis(500)) else {
+            if watch.is_finished() || stdout_closed() {
+                break;
+            }
+            continue;
+        };
+        let event = match event {
+            Ok(event) => event,
+            Err(err) if watch.is_finished() => return Err(err.into()),
+            Err(err) => {
+                warn!("now: {err}");
+                continue;
+            }
+        };
+        if let Event::Changed { id, .. } = &event
+            && !live.contains(id)
+        {
+            live.push(id.clone());
+        }
+        let shown = match (&event, query) {
+            (_, None) => true,
+            (
+                Event::Changed { id, .. } | Event::Removed { id } | Event::Current(Some(id)),
+                Some(query),
+            ) => matches(&live, id, query),
+            _ => false,
+        };
+        if let Event::Removed { id } = &event {
+            live.retain(|live| live != id);
+        }
+        if !shown {
+            continue;
+        }
+        if json {
+            out!("{}", serde_json::to_string(&JsonEvent::new(&event))?)?;
+        } else {
+            out!("{}", event_line(&event))?;
+        }
+        std::io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+/// Tells whether the reader of stdout went away, for example when stdout
+/// is a pipe to `head` that exited.
+#[cfg(unix)]
+fn stdout_closed() -> bool {
+    // A socket gives POLLHUP when only its read side is shut down, and its
+    // reader can still be there. So look only at pipes, and let the next
+    // write find a closed reader of anything else.
+    // SAFETY: `stat` is plain data, and fstat fills it.
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `stat` is a valid buffer for fstat.
+    if unsafe { libc::fstat(libc::STDOUT_FILENO, &mut stat) } != 0
+        || stat.st_mode & libc::S_IFMT != libc::S_IFIFO
+    {
+        return false;
+    }
+    // macOS gives POLLHUP for a closed pipe only when POLLIN is asked for.
+    let mut fd = libc::pollfd {
+        fd: libc::STDOUT_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `fd` is one valid pollfd, and the timeout is 0.
+    let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+    ready > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR) != 0
+}
+
+// Windows has no cheap check for a closed pipe, so the next write finds it.
+#[cfg(not(unix))]
+fn stdout_closed() -> bool {
+    false
+}
+
+/// Tells whether `query` selects `id` among the `live` ids, with the rules
+/// of `Client::find`: an exact match (ignoring case) wins, else the query
+/// must match part of exactly one id.
+fn matches(live: &[String], id: &str, query: &str) -> bool {
+    if let Some(exact) = live.iter().find(|live| live.eq_ignore_ascii_case(query)) {
+        return exact == id;
+    }
+    let needle = query.to_lowercase();
+    let mut found = live
+        .iter()
+        .filter(|live| live.to_lowercase().contains(&needle));
+    matches!((found.next(), found.next()), (Some(only), None) if only == id)
+}
+
+fn event_line(event: &Event) -> String {
+    match event {
+        Event::Changed { id, status } => {
+            let meta = &status.metadata;
+            let mut track = meta.title.clone().unwrap_or_else(|| "(no title)".into());
+            if let Some(artist) = &meta.artist {
+                track += &format!(" – {artist}");
+            }
+            format!("changed  {id}  {}  {track}", status.playback)
+        }
+        Event::Removed { id } => format!("removed  {id}"),
+        Event::Current(id) => format!("current  {}", id.as_deref().unwrap_or("none")),
+        _ => format!("{event:?}"),
+    }
+}
+
 fn clock(d: Duration) -> String {
     let s = d.as_secs();
     if s >= 3600 {
@@ -271,10 +400,35 @@ fn clock(d: Duration) -> String {
     }
 }
 
+/// One line of `now watch --json`.
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "lowercase")]
+enum JsonEvent<'a> {
+    Changed(Box<JsonStatus<'a>>),
+    Removed { id: &'a str },
+    Current { id: Option<&'a str> },
+    Unknown,
+}
+
+impl<'a> JsonEvent<'a> {
+    fn new(event: &'a Event) -> Self {
+        match event {
+            Event::Changed { id, status } => {
+                JsonEvent::Changed(Box::new(JsonStatus::new(id, None, status, None)))
+            }
+            Event::Removed { id } => JsonEvent::Removed { id },
+            Event::Current(id) => JsonEvent::Current { id: id.as_deref() },
+            _ => JsonEvent::Unknown,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct JsonStatus<'a> {
     player: &'a str,
-    app: &'a str,
+    /// Left out by `watch`, whose events do not give it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     current: Option<bool>,
     status: String,
@@ -312,12 +466,17 @@ struct JsonCapabilities {
 }
 
 impl<'a> JsonStatus<'a> {
-    fn new(player: &'a Player, status: &'a Status, current: Option<bool>) -> Self {
+    fn new(
+        player: &'a str,
+        app: Option<&'a str>,
+        status: &'a Status,
+        current: Option<bool>,
+    ) -> Self {
         let meta = &status.metadata;
         let caps = status.capabilities;
         Self {
-            player: player.id(),
-            app: player.app(),
+            player,
+            app,
             current,
             status: status.playback.to_string(),
             title: meta.title.as_deref(),
@@ -418,6 +577,17 @@ mod tests {
         assert_eq!(Seek::Back(secs(30.0)).from(secs(10.0)), Duration::ZERO);
         assert_eq!(Seek::Forward(secs(5.0)).from(secs(10.0)), secs(15.0));
         assert_eq!(Seek::Forward(Duration::MAX).from(secs(10.0)), Duration::MAX);
+    }
+
+    #[test]
+    fn watch_query_selects_one_live_player() {
+        let live = ["chrome".to_owned(), "chromium".to_owned(), "vlc".to_owned()];
+        assert!(matches(&live, "chrome", "CHROME"));
+        assert!(!matches(&live, "chromium", "chrome"));
+        assert!(matches(&live, "vlc", "vl"));
+        // An ambiguous query selects nothing.
+        assert!(!matches(&live, "chrome", "chr"));
+        assert!(!matches(&live, "vlc", "spotify"));
     }
 
     #[test]

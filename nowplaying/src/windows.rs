@@ -1,6 +1,15 @@
+//! The Windows backend, over the Global System Media Transport Controls.
+//!
+//! A watch registers event handlers. They only send a note to a worker
+//! thread, which reads the statuses, so no read runs inside a WinRT
+//! callback.
+
+use std::borrow::Borrow;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
-use windows::Foundation::DateTime;
+use windows::Foundation::{DateTime, TypedEventHandler};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -9,8 +18,9 @@ use windows::Media::Control::{
 use windows::Media::MediaPlaybackAutoRepeatMode as WinRepeat;
 use windows::Media::MediaPlaybackType as WinMediaType;
 use windows::Storage::Streams::DataReader;
-use windows::core::HSTRING;
+use windows::core::{HSTRING, RuntimeType};
 
+use crate::watch::{Closed, Sink};
 use crate::{
     Artwork, Capabilities, Command, Error, MAX_ARTWORK, MediaType, Metadata, PlaybackStatus,
     Repeat, Result, Status,
@@ -55,6 +65,276 @@ impl Client {
             None => Ok(None),
         }
     }
+
+    /// The sessions get keys from a counter, because WinRT gives no id.
+    pub fn watch(&self, sink: Sink<u64>) -> Result<Watch> {
+        let (tx, rx) = mpsc::channel();
+        let mut watch = Watch {
+            handlers: Some(ManagerHandlers {
+                manager: self.manager.clone(),
+                sessions: None,
+                current: None,
+            }),
+            tx: tx.clone(),
+            thread: None,
+        };
+        // A drop of `watch` removes the handlers that are registered when a
+        // later step fails.
+        let handlers = watch.handlers.as_mut().expect("handlers are set");
+        handlers.sessions = Some(
+            self.manager
+                .SessionsChanged(&notify(&tx, Dirty::Sessions))?,
+        );
+        handlers.current = Some(
+            self.manager
+                .CurrentSessionChanged(&notify(&tx, Dirty::Current))?,
+        );
+        let worker = Worker {
+            manager: self.manager.clone(),
+            sink,
+            tx,
+            sessions: Vec::new(),
+            next_key: 0,
+        };
+        watch.thread = Some(std::thread::spawn(move || worker.run(rx)));
+        Ok(watch)
+    }
+}
+
+/// What a WinRT event tells the worker thread to read again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dirty {
+    Sessions,
+    Current,
+    Session(u64),
+    /// The `Watch` was dropped.
+    Stop,
+}
+
+/// Makes an event handler that only sends `dirty` to the worker.
+fn notify<S, A>(tx: &Sender<Dirty>, dirty: Dirty) -> TypedEventHandler<S, A>
+where
+    S: RuntimeType + 'static,
+    A: RuntimeType + 'static,
+{
+    let tx = tx.clone();
+    TypedEventHandler::new(move |_, _| {
+        let _ = tx.send(dirty);
+        Ok(())
+    })
+}
+
+/// The event handlers and the worker thread, which stop on drop.
+pub(crate) struct Watch {
+    handlers: Option<ManagerHandlers>,
+    tx: Sender<Dirty>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.handlers = None;
+        let _ = self.tx.send(Dirty::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The handlers on the session manager, which are removed on drop.
+struct ManagerHandlers {
+    manager: Manager,
+    sessions: Option<i64>,
+    current: Option<i64>,
+}
+
+impl Drop for ManagerHandlers {
+    fn drop(&mut self) {
+        if let Some(token) = self.sessions {
+            let _ = self.manager.RemoveSessionsChanged(token);
+        }
+        if let Some(token) = self.current {
+            let _ = self.manager.RemoveCurrentSessionChanged(token);
+        }
+    }
+}
+
+/// A session that the worker tracks, with its handlers, which are removed
+/// on drop.
+struct Tracked {
+    key: u64,
+    player: Player,
+    media: Option<i64>,
+    playback: Option<i64>,
+    timeline: Option<i64>,
+}
+
+impl Tracked {
+    fn new(key: u64, player: Player) -> Self {
+        Self {
+            key,
+            player,
+            media: None,
+            playback: None,
+            timeline: None,
+        }
+    }
+
+    fn listen(&mut self, tx: &Sender<Dirty>) -> Result<()> {
+        let session = &self.player.session;
+        let dirty = Dirty::Session(self.key);
+        self.media = Some(session.MediaPropertiesChanged(&notify(tx, dirty))?);
+        self.playback = Some(session.PlaybackInfoChanged(&notify(tx, dirty))?);
+        self.timeline = Some(session.TimelinePropertiesChanged(&notify(tx, dirty))?);
+        Ok(())
+    }
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        let session = &self.player.session;
+        if let Some(token) = self.media {
+            let _ = session.RemoveMediaPropertiesChanged(token);
+        }
+        if let Some(token) = self.playback {
+            let _ = session.RemovePlaybackInfoChanged(token);
+        }
+        if let Some(token) = self.timeline {
+            let _ = session.RemoveTimelinePropertiesChanged(token);
+        }
+    }
+}
+
+/// The thread that reads the sessions after the events.
+struct Worker {
+    manager: Manager,
+    sink: Sink<u64>,
+    /// For the handlers of new sessions.
+    tx: Sender<Dirty>,
+    sessions: Vec<Tracked>,
+    next_key: u64,
+}
+
+impl Worker {
+    fn run(mut self, rx: Receiver<Dirty>) {
+        let mut dirty = vec![Dirty::Sessions];
+        loop {
+            // Several events often come together, so read once for all of
+            // them.
+            dirty.extend(rx.try_iter());
+            if dirty.contains(&Dirty::Stop) || self.read(&dirty).is_err() {
+                return;
+            }
+            dirty.clear();
+            match rx.recv() {
+                Ok(first) => dirty.push(first),
+                Err(_) => return,
+            }
+        }
+    }
+
+    fn read(&mut self, dirty: &[Dirty]) -> Result<(), Closed> {
+        if dirty.contains(&Dirty::Sessions) {
+            self.sync()?;
+        } else {
+            // One change fires several events, so read each session once.
+            let mut keys: Vec<u64> = dirty
+                .iter()
+                .filter_map(|d| match d {
+                    Dirty::Session(key) => Some(*key),
+                    _ => None,
+                })
+                .collect();
+            keys.sort_unstable();
+            keys.dedup();
+            for key in keys {
+                if let Some(tracked) = self.sessions.iter().find(|t| t.key == key) {
+                    self.sink.update(&key, tracked.player.status())?;
+                }
+            }
+        }
+        self.current()
+    }
+
+    /// Reads the list of sessions again, and every status.
+    ///
+    /// A session keeps its key while WinRT gives the same object for it.
+    /// WinRT can give a new object for the same session, so then a session
+    /// takes the key of an old session of its app with the same state, as in
+    /// `locate`, and a session that closed matches no live one. Only when
+    /// the states tie or match nothing do the keys go in order.
+    fn sync(&mut self) -> Result<(), Closed> {
+        let players = match sessions(&self.manager) {
+            Ok(players) => players,
+            Err(err) => return self.sink.error(err),
+        };
+        let mut old: Vec<Option<Tracked>> = std::mem::take(&mut self.sessions)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut keys: Vec<Option<u64>> = players
+            .iter()
+            .map(|p| take(&mut old, |t| t.player.session == p.session))
+            .collect();
+        // Match every session on state before any falls back to the order,
+        // so that a new session cannot take the key of a live one.
+        for (key, player) in keys.iter_mut().zip(&players) {
+            if key.is_none()
+                && let Ok(wanted) = fingerprint(&player.session)
+            {
+                *key = take(&mut old, |t| {
+                    t.player.app == player.app
+                        && fingerprint(&t.player.session).is_ok_and(|f| f == wanted)
+                });
+            }
+        }
+        for (key, player) in keys.iter_mut().zip(&players) {
+            if key.is_none() {
+                *key = take(&mut old, |t| t.player.app == player.app);
+            }
+        }
+        for tracked in old.into_iter().flatten() {
+            self.sink.remove(&tracked.key)?;
+        }
+        for (key, player) in keys.into_iter().zip(players) {
+            let key = key.unwrap_or_else(|| {
+                self.next_key += 1;
+                self.next_key
+            });
+            self.sink.add(key, &player.app);
+            let mut tracked = Tracked::new(key, player);
+            let listened = tracked.listen(&self.tx);
+            self.sessions.push(tracked);
+            if let Err(err) = listened {
+                self.sink.error(err)?;
+            }
+        }
+        for tracked in &self.sessions {
+            self.sink.update(&tracked.key, tracked.player.status())?;
+        }
+        Ok(())
+    }
+
+    fn current(&mut self) -> Result<(), Closed> {
+        let players: Vec<&Player> = self.sessions.iter().map(|t| &t.player).collect();
+        let current =
+            optional(self.manager.GetCurrentSession()).and_then(|current| match current {
+                Some(current) => locate(&current, None, &players),
+                None => Ok(None),
+            });
+        match current {
+            Ok(index) => self.sink.current(index.map(|i| &self.sessions[i].key)),
+            Err(err) => self.sink.error(err),
+        }
+    }
+}
+
+/// Takes the key of the first tracked session in `old` that `matches`.
+fn take(old: &mut [Option<Tracked>], matches: impl Fn(&Tracked) -> bool) -> Option<u64> {
+    // The drop removes the old handlers. `sync` reads every status after it
+    // registers the new ones, so it misses no change in between.
+    let slot = old.iter_mut().find(|t| t.as_ref().is_some_and(&matches))?;
+    slot.take().map(|t| t.key)
 }
 
 fn sessions(manager: &Manager) -> Result<Vec<Player>> {
@@ -81,7 +361,12 @@ fn sessions(manager: &Manager) -> Result<Vec<Player>> {
 /// sessions, match on the state that both objects read from the system.
 /// When that state ties, or matches nothing, prefer the session at
 /// `ordinal` among the app's sessions, and else the first one.
-fn locate(session: &Session, ordinal: Option<usize>, players: &[Player]) -> Result<Option<usize>> {
+fn locate<P: Borrow<Player>>(
+    session: &Session,
+    ordinal: Option<usize>,
+    players: &[P],
+) -> Result<Option<usize>> {
+    let players: Vec<&Player> = players.iter().map(Borrow::borrow).collect();
     let app = session.SourceAppUserModelId()?.to_string_lossy();
     let candidates: Vec<usize> = (0..players.len())
         .filter(|&i| players[i].app == app)
