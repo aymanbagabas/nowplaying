@@ -61,7 +61,10 @@ cargo clippy -p nowplaying-rs --all-targets --target x86_64-unknown-illumos -- -
 - The macOS backend builds only on macOS, because it needs `xcrun`.
 - The minimum Rust version is 1.89 (`rust-version` in `Cargo.toml`), because
   `zbus` needs it. Check with `cargo +1.89 check --workspace --all-targets`.
-- `.github/workflows/ci.yml` runs the same checks.
+- CI (`.github/workflows/ci.yml`) runs fmt, clippy, and the tests on Linux,
+  macOS, and Windows, checks FreeBSD and NetBSD, and builds the docs of
+  `nowplaying-rs`. Run the MSRV, illumos, and other cross-target checks
+  yourself.
 
 ## Live tests
 
@@ -110,7 +113,9 @@ GoReleaser builds and publishes the CLI. The config is `.goreleaser.yaml`,
 and `.github/workflows/release.yml` runs it when a `v*` tag is pushed.
 
 1. Set the new version in `[workspace.package]` of `Cargo.toml`, and in the
-   `version` of the `nowplaying` dependency in `now/Cargo.toml`.
+   `version` of the `nowplaying` dependency in `now/Cargo.toml`. Then run
+   `cargo update --workspace` to update `Cargo.lock`. The release builds use
+   `--locked`, so they fail when `Cargo.lock` is old.
 2. Update `CHANGELOG.md` with
    [git-cliff](https://git-cliff.org/), which reads `cliff.toml`:
 
@@ -118,13 +123,16 @@ and `.github/workflows/release.yml` runs it when a `v*` tag is pushed.
    git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
    ```
 
-   Then remove the old `[Unreleased]` section and fix the links at the end
-   of the file. Edit the new entries so that a person can read them.
+   `--prepend` does not write the links at the end of the file. Add
+   `[X.Y.Z]: https://github.com/aymanbagabas/nowplaying/compare/vPREV...vX.Y.Z`
+   above the other links. Edit the new entries so that a person can read
+   them.
 
    For the first release, 0.1.0, do not run git-cliff: no tag exists yet, so
    it would also list the commits of the old Go code. Rename `[Unreleased]`
    to `[0.1.0] - YYYY-MM-DD` and point its link to the release tag.
-3. Commit with `chore(release): X.Y.Z`, then tag and push:
+3. Commit `Cargo.toml`, `now/Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md`
+   with `chore(release): X.Y.Z`, then tag and push:
 
    ```sh
    git tag vX.Y.Z
@@ -134,8 +142,18 @@ and `.github/workflows/release.yml` runs it when a `v*` tag is pushed.
 The workflow builds the binaries on a macOS runner, publishes the GitHub
 release, the Homebrew formula, the Scoop manifest, the Nix package, the AUR
 package, and the Linux packages, and then runs
-`cargo publish --workspace`. crates.io trusted publishing works only after
-the first version of each crate is published by hand.
+`cargo publish --workspace`.
+
+Two steps of the first release must be done by hand:
+
+- crates.io trusted publishing works only after the first version of each
+  crate is published. Publish `nowplaying-rs`, then `nowplaying-cli`, with a
+  token.
+- GoReleaser writes `pkgs/nowplaying/default.nix` in the
+  `aymanbagabas/nur` repo, but the top-level `default.nix` there lists each
+  package by name. After the first release, add
+  `nowplaying = pkgs.callPackage ./pkgs/nowplaying { };` to it, or the NUR
+  install in the README does not work.
 
 To test the GoReleaser config without a release, run:
 
