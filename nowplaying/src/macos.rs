@@ -208,7 +208,16 @@ impl Adapter {
                 .into(),
             ));
         }
-        String::from_utf8(output.stdout).map_err(|err| Error::Platform(Box::new(err)))
+        let stdout =
+            String::from_utf8(output.stdout).map_err(|err| Error::Platform(Box::new(err)))?;
+        // When MediaRemote does not answer in time, `get` prints `null`, as
+        // it does when no app plays, and exits with success.
+        if stdout.trim() == "null" && stderr.contains("timed out") {
+            return Err(Error::Platform(
+                format!("mediaremote-adapter {}: {}", args[0], stderr.trim()).into(),
+            ));
+        }
+        Ok(stdout)
     }
 }
 
