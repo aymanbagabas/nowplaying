@@ -116,19 +116,19 @@ impl Player {
                 .unwrap_or(false)
         };
         let control = flag(&props, "CanControl");
+        let playback = props
+            .get("PlaybackStatus")
+            .and_then(|v| String::try_from(&**v).ok())
+            .map_or(PlaybackStatus::Unknown, |s| parse_status(&s));
         let capabilities = Capabilities {
             play: control && flag(&props, "CanPlay"),
             pause: control && flag(&props, "CanPause"),
-            toggle: control && flag(&props, "CanPause"),
+            toggle: control && flag(&props, toggle(playback).1),
             stop: control,
             next: control && flag(&props, "CanGoNext"),
             previous: control && flag(&props, "CanGoPrevious"),
             seek: control && flag(&props, "CanSeek"),
         };
-        let playback = props
-            .get("PlaybackStatus")
-            .and_then(|v| String::try_from(&**v).ok())
-            .map_or(PlaybackStatus::Unknown, |s| parse_status(&s));
         let metadata = props
             .remove("Metadata")
             .map(parse_metadata)
@@ -160,7 +160,7 @@ impl Player {
         let (method, capability) = match command {
             Command::Play => ("Play", "CanPlay"),
             Command::Pause => ("Pause", "CanPause"),
-            Command::Toggle => ("PlayPause", "CanPause"),
+            Command::Toggle => toggle(self.playback()?),
             Command::Stop => ("Stop", "CanControl"),
             Command::Next => ("Next", "CanGoNext"),
             Command::Previous => ("Previous", "CanGoPrevious"),
@@ -269,6 +269,16 @@ fn parse_status(status: &str) -> PlaybackStatus {
         "Paused" => PlaybackStatus::Paused,
         "Stopped" => PlaybackStatus::Stopped,
         _ => PlaybackStatus::Unknown,
+    }
+}
+
+/// The method and capability that toggle playback. PlayPause fails when
+/// CanPause is false, even for a player that can start to play, so send
+/// Pause or Play instead.
+fn toggle(playback: PlaybackStatus) -> (&'static str, &'static str) {
+    match playback {
+        PlaybackStatus::Playing => ("Pause", "CanPause"),
+        _ => ("Play", "CanPlay"),
     }
 }
 
