@@ -1,102 +1,246 @@
-# nowplaying
+<h1 align="center">nowplaying</h1>
 
-A Rust library and a CLI, `now`, that read and control the media player that
-plays now. Each backend uses the native API of its operating system.
+<p align="center">
+  <a href="https://crates.io/crates/nowplaying-cli"><img src="https://img.shields.io/crates/v/nowplaying-cli.svg" alt="Crates.io"></a>
+  <a href="https://docs.rs/nowplaying-rs"><img src="https://img.shields.io/docsrs/nowplaying-rs" alt="docs.rs"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
 
-| Platform | API | Status |
-|---|---|---|
-| Windows 10 1809+ | [Global System Media Transport Controls](https://learn.microsoft.com/en-us/uwp/api/windows.media.control) | Works |
-| macOS 11+ | Private MediaRemote, through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | Works |
-| Linux and BSD | [MPRIS](https://specifications.freedesktop.org/mpris/latest/) over the D-Bus session bus | Works |
+<p align="center">
+What's playing? Ask your computer, not your music app.
+</p>
 
-On other platforms, `Client::new` returns `Error::UnsupportedPlatform`.
+`now` is a small command that shows and controls whatever is playing on your
+computer: Spotify, a YouTube tab, a podcast app, VLC, anything that reports
+to the system media controls. Pause it, skip it, seek it, save its cover art,
+or watch it change from a script.
 
-## CLI
+```console
+$ now
+Bohemian Rhapsody
+Queen - A Night at the Opera
+playing  2:41 / 5:55  (Spotify.exe)
+
+$ now next
+$ now artwork -o '{artist} - {album}.{ext}'
+Queen - A Night at the Opera.jpg
+```
+
+It speaks the native media API of each system, so there is nothing to set up
+and no plugins to install:
+
+| System | API |
+|---|---|
+| Windows 10 1809+ | [Global System Media Transport Controls](https://learn.microsoft.com/en-us/uwp/api/windows.media.control) |
+| macOS 11+ | MediaRemote, through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) |
+| Linux and BSD | [MPRIS](https://specifications.freedesktop.org/mpris/latest/) over D-Bus |
+
+The same engine is a Rust library, [`nowplaying-rs`](#library), if you want to
+build your own.
+
+## Install
+
+### Homebrew (macOS, Linux)
+
+```sh
+brew install aymanbagabas/tap/nowplaying
+```
+
+### Scoop (Windows)
+
+```sh
+scoop bucket add aymanbagabas https://github.com/aymanbagabas/scoop-bucket
+scoop install nowplaying
+```
+
+### Cargo
 
 ```sh
 cargo install nowplaying-cli
 ```
 
-The package installs the `now` command. To build it from a clone, run
-`cargo install --path now`.
+Or get the prebuilt binary from the GitHub release instead of compiling:
 
-```text
-now                  show the track of the current player
-now status --json    the same, as JSON
-now list             list all players (* marks the current one)
-now play | pause | toggle | stop | next | prev
-now seek 1:30        go to 1:30
-now seek +10         go 10 seconds forward (-10 goes back)
-now -p spotify next  use the player whose id contains "spotify"
-now artwork -o cover.jpg   save the artwork of the track
-now artwork > cover.jpg    the same, through a pipe
-now artwork -o '{artist} - {album}.{ext}'   name the file from the track
-now artwork --info   print the type and the size of the artwork
-now watch            print a line for each change, until Ctrl-C
-now watch --json     the same, one JSON object for each line
+```sh
+cargo binstall nowplaying-cli
 ```
 
-Without `--player`, `now` uses the current player (see the platform notes).
-Positions and durations in the JSON output are in seconds. `repeat` is
-`off`, `track` or `list`, `media_type` is `audio`, `video` or `image`, and
-`rate` is the playback speed, where 1 is normal speed. `track_count` is the
-number of tracks on the album. A value that the player does not give is
-`null`, and `genres` and `composers` are empty lists. `rate` is also `null`
-when the player gives 0, which some players do while they are paused.
+### Debian / Ubuntu
 
-`now watch` prints a `changed` line for each player and a `current` line
-first. Then it prints a line when a player changes, closes, or becomes the
-current player. A track that plays normally prints nothing. With `--json`,
-each line is an object with an `event` field: `changed` has the fields of
-`now status --json` without `app`, and `removed` and `current` have an `id`
-(`null` when there is no current player). With `-p`, `now watch` prints only
-the lines of the player that the query selects when the line arrives.
+```sh
+echo 'deb [trusted=yes] https://repo.aymanbagabas.com/apt/ /' | sudo tee /etc/apt/sources.list.d/aymanbagabas.list
+sudo apt update && sudo apt install nowplaying
+```
 
-`now artwork` writes the image to the file of `-o`, or to stdout when stdout
-is not a terminal. On a terminal, it refuses to write image data unless you
-give `-o -`. When the player gives an address that `now` cannot read, it
-prints the address on a terminal, and fails otherwise.
+### Fedora / RHEL
 
-`-o` takes a template. `{title}`, `{artist}`, `{album}` and `{id}` give the
-values of the track and the player, and `{ext}` gives the file extension of
-the image type, or `bin` when the type is not known. A missing value is
-empty, and `{{` and `}}` give braces. In a value, `/` and control characters
-become `_`, and on Windows `\ : * ? " < > |` do too. On Windows, a final
-`.` or space becomes `_`, and a device name such as `NUL` gets a `_`. When an
-empty value changes where the path starts, for example from a relative path
-to `/` or to a network path on Windows, `now` fails. With a
-template, `now` prints the name of the file that it writes. A name without
-braces is used as it is.
+```sh
+echo '[aymanbagabas]
+name=Ayman Bagabas
+baseurl=https://repo.aymanbagabas.com/yum/
+enabled=1
+gpgcheck=0' | sudo tee /etc/yum.repos.d/aymanbagabas.repo
+sudo yum install nowplaying
+```
 
-`now artwork --info` prints the type and the size of the image, or the
-address that the player gives, without the image and without a download.
-With `--json`, it prints an object with `mime`, `size` and `url`, and a
-value that is not known is `null`.
+### Arch Linux (AUR)
 
-On Linux and BSD, `now` downloads artwork that a player gives as a web
-address. The `http` feature of `now` does the download, and it is on by
-default. Downloads use the certificates of the system, follow up to 10
-redirects, and must return an image of at most 32 MiB. To build `now`
-without downloads, run `cargo install --path now --no-default-features`.
+```sh
+yay -S nowplaying-bin
+```
 
-`now` reads the proxy settings only when it downloads, through
-[ureq](https://docs.rs/ureq). It uses the first valid address in
-`ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY`. For each variable, it reads the
-uppercase name first, then the lowercase name. It ignores an address that is
-not valid, and it gives no warning. The proxy can be `http` (the default),
-`https`, `socks4`, `socks4a`, `socks5`, `socks` (the same as `socks5`) or
-`socks5h`. With `socks5h`, the proxy finds the IP address of the host.
+### Nix (NUR)
 
-`now` connects directly to the hosts in `NO_PROXY` (or `no_proxy`), a list
-with commas between the entries. Each redirect gets the same check.
+From the [Nix User Repositories](https://github.com/nix-community/NUR), install
+`nur.repos.aymanbagabas.nowplaying`. Or run it without setting up NUR:
 
-- `localhost`, `127.0.0.1` or `::1` matches only that host.
-- `.example.com` and `*.example.com` match the subdomains of `example.com`,
-  but not `example.com`.
-- `img*` matches the hosts that start with `img`.
-- `*` matches all hosts.
+```sh
+nix-shell -p '(import (fetchTarball "https://github.com/aymanbagabas/nur/archive/master.tar.gz") {}).nowplaying'
+```
 
-`NO_PROXY` does not accept address ranges, such as `10.0.0.0/8`, or ports.
+### Prebuilt binaries
+
+Download an archive for your system from the
+[latest release](https://github.com/aymanbagabas/nowplaying/releases/latest)
+and put the `now` binary on your `PATH`. The Linux binaries are static, so
+they run on any distribution.
+
+Every method installs a command called `now`.
+
+### From source
+
+```sh
+git clone --recurse-submodules https://github.com/aymanbagabas/nowplaying
+cd nowplaying
+cargo install --path now
+```
+
+On macOS, the build compiles a small Objective-C library, so you need the
+Xcode command line tools (`xcode-select --install`).
+
+## Use it
+
+```sh
+now                    # what's playing, and where
+now list               # every player; * marks the current one
+now play               # also: pause, toggle, stop, next, prev
+now seek 1:30          # jump to 1:30
+now seek +10           # 10 seconds forward (-10 goes back)
+now -p spotify next    # talk to a specific player
+```
+
+Without `-p`, `now` uses the current player: the one that your system shows
+in its media controls. `-p` takes a full id from `now list`, or any part of
+one that matches only one player, so `-p spot` is enough for Spotify.
+
+### Scripts and JSON
+
+Add `--json` to `status`, `list`, `watch`, or `artwork --info` to get output
+that a script can read:
+
+```console
+$ now status --json
+{
+  "player": "Spotify.exe",
+  "app": "Spotify.exe",
+  "status": "playing",
+  "title": "Bohemian Rhapsody",
+  "artist": "Queen",
+  "album": "A Night at the Opera",
+  "position": 161.2,
+  "duration": 355.0,
+  ...
+}
+```
+
+A few things to know about the fields:
+
+- Positions and durations are in seconds.
+- `status` is `playing`, `paused`, `stopped`, or `unknown`.
+- `repeat` is `off`, `track`, or `list`. `media_type` is `audio`, `video`, or
+  `image`.
+- `rate` is the playback speed, where 1 is normal. Some players report 0 while
+  they are paused; `now` shows that as `null`.
+- Anything the player doesn't report is `null`, and `genres` and `composers`
+  are empty lists.
+- `capabilities` tells you which commands the player accepts right now.
+
+### Watch for changes
+
+`now watch` prints a line every time a player changes, so your status bar or
+script doesn't have to poll:
+
+```console
+$ now watch
+changed  Spotify.exe  playing  Bohemian Rhapsody – Queen
+current  Spotify.exe
+changed  Spotify.exe  playing  Don't Stop Me Now – Queen
+changed  Spotify.exe  paused  Don't Stop Me Now – Queen
+removed  Spotify.exe
+current  none
+```
+
+It starts with one `changed` line for each player and a `current` line, then
+prints a line when a player changes, goes away, or becomes the current one. A
+track that simply keeps playing prints nothing, but a seek does.
+
+With `--json`, each line is an object with an `event` field. `changed` has
+the same fields as `now status --json` (without `app`), and `removed` and
+`current` have an `id` (`null` when nothing is playing). With `-p`, only the
+lines of the matching player are printed.
+
+On Linux, macOS, and BSD, `now watch | head -1` and similar pipes exit as
+soon as the reader is done. On Windows, `now` notices at the next line.
+
+### Cover art
+
+```sh
+now artwork -o cover.jpg                    # save it
+now artwork > cover.jpg                     # same thing, through a pipe
+now artwork -o '{artist} - {album}.{ext}'   # name it after the track
+now artwork --info                          # type and size, or the address
+```
+
+`-o` takes a plain file name or a template. A template can use `{title}`,
+`{artist}`, `{album}`, `{id}` (the player), and `{ext}`, the right extension
+for the image (`bin` when the type is unknown). Use `{{` and `}}` for literal
+braces. With a template, `now` prints the name of the file it wrote.
+
+Values from the track are made safe for a file name: `/` and control
+characters become `_`, and on Windows so do `\ : * ? " < > |`, a trailing dot
+or space, and device names like `NUL`. A missing value is empty, but `now`
+refuses a name where an empty value changes where the path starts, such as
+`{album}/cover.jpg` turning into `/cover.jpg`.
+
+`now` won't print image data to your terminal. Give it `-o -` if you really
+mean it. When a player only offers an address that `now` can't read, it prints
+the address on a terminal and fails in a pipe.
+
+<details>
+<summary>Artwork downloads and proxies (Linux and BSD)</summary>
+
+Some MPRIS players give their artwork as a web address, so on Linux and BSD
+`now` downloads it. Downloads use the system certificates, follow up to 10
+redirects, and must return an image of at most 32 MiB. To build `now` without
+downloads, use `cargo install nowplaying-cli --no-default-features`.
+
+`now` reads proxy settings only when it downloads, through
+[ureq](https://docs.rs/ureq):
+
+- It uses the first valid address in `ALL_PROXY`, `HTTPS_PROXY`, or
+  `HTTP_PROXY`, uppercase name first. An address that isn't valid is skipped
+  silently.
+- The proxy can be `http` (the default), `https`, `socks4`, `socks4a`,
+  `socks5`, `socks` (same as `socks5`), or `socks5h`, where the proxy resolves
+  the host name.
+- `NO_PROXY` (or `no_proxy`) lists hosts to reach directly, separated by
+  commas. `localhost`, `127.0.0.1`, or `::1` matches only that host;
+  `.example.com` and `*.example.com` match subdomains but not `example.com`
+  itself; `img*` matches hosts that start with `img`; and `*` matches
+  everything. Address ranges like `10.0.0.0/8` and ports are not supported.
+  Every redirect is checked again.
+
+</details>
 
 ## Library
 
@@ -104,8 +248,8 @@ with commas between the entries. Each redirect gets the same check.
 cargo add nowplaying-rs
 ```
 
-The package is `nowplaying-rs`, because `nowplaying` is taken on crates.io.
-The code uses the name `nowplaying`.
+The package is `nowplaying-rs` because `nowplaying` was taken on crates.io,
+but in code it's just `nowplaying`:
 
 ```rust
 let client = nowplaying::Client::new()?;
@@ -116,15 +260,7 @@ if let Some(player) = client.current()? {
 }
 ```
 
-Run the example with `cargo run -p nowplaying-rs --example status`.
-
-### Events
-
-`Client::watch` returns a `Watch`, an iterator of events. It gives a
-`Changed` event for each player and a `Current` event first. Then it gives an
-event when a player changes, closes, or becomes the current player. A
-position that moves as expected while a track plays gives no event. A drop
-of the `Watch` stops it.
+`Client::watch` gives you the same events as `now watch`, as an iterator:
 
 ```rust
 for event in client.watch()? {
@@ -137,110 +273,105 @@ for event in client.watch()? {
 }
 ```
 
-An ordinary error, such as one player that does not answer, does not stop
-the events. After a fatal error, such as a lost connection, the iterator
-ends. `Watch::next_timeout` waits for an event for a limited time. See
-`cargo run -p nowplaying-rs --example watch`.
+A player that stops answering gives an error and the stream goes on; a lost
+connection gives an error and ends it. `Watch::next_timeout` waits for a
+limited time, and dropping the `Watch` stops everything.
 
-### Artwork
+`Player::artwork` returns `Artwork::Bytes` with the image and its type, or
+`Artwork::Url` with an address. The library reads local files and `data:`
+addresses itself, but it never touches the network: download web addresses
+with your own HTTP client, as `now` does. Right after a track change, some
+players still give no artwork or the previous track's artwork for a moment.
 
-`Player::artwork` returns `Artwork::Bytes` with the image data and its type,
-or `Artwork::Url` with an address that the library cannot read. Windows and
-macOS give the image data. MPRIS players give an address: the library reads
-local files and `data:` addresses. A local file is an absolute path, or a
-`file:` address with no host (`file:/path` or `file:///path`) or with
-`localhost`. `Metadata::art_url` shows the address, but not a `data:`
-address.
+There are runnable examples in [`nowplaying/examples`](nowplaying/examples):
 
-The library reads only the native API of each operating system, and it does
-no network I/O. Thus it returns a web address as `Artwork::Url`. To get the
-image, download the address with an HTTP client, as `now` does. See
-`cargo run -p nowplaying-rs --example artwork -- cover.jpg`.
+```sh
+cargo run -p nowplaying-rs --example status
+cargo run -p nowplaying-rs --example watch
+cargo run -p nowplaying-rs --example artwork -- cover.jpg
+```
 
-Just after a track change, some players still give no artwork or the artwork
-of the previous track, because they load the image after the title.
+The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
 
-## Windows notes
+## How it works on each system
 
-- The current player is the session that Windows selects.
-- The player id is the app user model id that Windows reports, for example
-  `Spotify.exe`. When an app has more than one session, the later sessions get
-  a `#2`, `#3`, ... suffix in the order that Windows lists them.
-- Apps report the playback position only now and then. While a player plays,
-  the library adds the time since the last report.
-- After a seek, some apps report the new position a second or two later.
-- A watch keeps the id of a session until the session closes. A new session
-  gets the first free id.
-- Windows gives the artwork as image data. When an app gives a web address,
-  Windows downloads it itself.
+<details>
+<summary>Windows</summary>
 
-## macOS notes
+- The current player is the session that Windows picks for its media flyout.
+- A player's id is the app id that Windows reports, such as `Spotify.exe`.
+  When one app has several sessions, the later ones get `#2`, `#3`, and so on.
+  A watch keeps each session's id until it closes; a new session gets the
+  first free id.
+- Apps report their position only now and then, so while a track plays the
+  library adds the time since the last report. After a seek, some apps take a
+  second or two to report the new position.
+- Windows gives artwork as image data, and downloads web addresses itself.
+
+</details>
+
+<details>
+<summary>macOS</summary>
 
 - Since macOS 15.4, only apps that Apple allows can use the private
-  MediaRemote framework. `/usr/bin/perl` is one of them. The library runs the
-  [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) Perl
-  script with `/usr/bin/perl` for each read and each command.
-- The library contains the script and the adapter library. `Client::new`
-  writes them to a `nowplaying-<hash>` directory in the private cache
-  directory of the user (`getconf DARWIN_USER_CACHE_DIR`), when they are not
-  there already. The library does not use `$TMPDIR`, because it can be a
-  shared directory.
-- To build the library, you must have the Xcode command line tools
-  (`xcode-select --install`). The build compiles the adapter with
-  `xcrun clang`.
-- The adapter source is a git submodule in `nowplaying/mediaremote-adapter`.
-  Clone the repository with `git clone --recurse-submodules`, or run
-  `git submodule update --init` in a clone that you have already.
-- The adapter sees and controls only the now playing app that macOS selects.
-  Thus there is at most one player, and it is the current player.
-- The player id is the bundle identifier of the app, for example
-  `com.spotify.client`. A process without a bundle, such as a command line
-  tool, uses its process name. An app that plays through a helper process
-  uses the id of the app. For example, Safari plays through
-  `com.apple.WebKit.GPU`, and its id is `com.apple.Safari`.
-- Before each read and each command, the library makes sure that the app is
-  still the now playing app (the same process). When another app or no app
-  is the now playing app, the library returns an error. The library also
-  returns an error when the app starts again. The check and the command
-  run in two steps. If the app changes between them, the command goes to the
-  new app.
-- A watch runs two `/usr/bin/perl` processes: the `stream` process of the
-  adapter and a small guard process. The guard stops the adapter if `now`
-  dies. The drop of the `Watch` stops both. When the now playing app changes, the watch removes the
-  old app and adds the new one.
-- The adapter tells only whether the app plays. Thus a stopped app shows as
-  `paused`, and the library never reports `stopped`.
-- The adapter refuses a command that the app does not support or that it
-  disabled, and the library returns `Error::Rejected`. A seek that the app
-  does not support also returns `Error::Rejected`.
-- The adapter is licensed under the BSD 3-Clause License. See
-  `nowplaying/mediaremote-adapter/LICENSE`.
+  MediaRemote framework, and `/usr/bin/perl` is one of them. So the library
+  runs the [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter)
+  Perl script with `/usr/bin/perl` for each read and command.
+- The script and its helper library are built into `nowplaying`. The first
+  time it runs, it writes them to a `nowplaying-<hash>` folder in your private
+  cache directory (`getconf DARWIN_USER_CACHE_DIR`), never to a shared
+  `$TMPDIR`.
+- macOS exposes only the app it considers "now playing", so there is at most
+  one player, and it's always the current one.
+- A player's id is the app's bundle id, such as `com.spotify.client`. Apps
+  that play through a helper process get the id of the app: Safari plays
+  through `com.apple.WebKit.GPU` but shows up as `com.apple.Safari`. A process
+  without a bundle uses its name.
+- Before each read and command, the library checks that the same app (the
+  same process) is still the now playing app, and returns an error if not.
+  The check and the command are two steps, so an app switch in between sends
+  the command to the new app.
+- A watch runs two small `/usr/bin/perl` processes: the adapter's stream and a
+  guard that stops it if your program dies. Dropping the `Watch` stops both.
+- macOS only says whether an app is playing, so a stopped app shows as
+  `paused`.
+- Commands that the app doesn't support or has turned off return
+  `Error::Rejected`.
 
-## Linux and BSD notes
+</details>
 
-- The player id is the MPRIS bus name without `org.mpris.MediaPlayer2.`, for
-  example `vlc` or `firefox.instance_1_23`, as `playerctl -l` shows it.
-- MPRIS has no current player. The current player is the first one that plays,
-  else the first one that is paused, else the first one, in id order.
-- A watch uses its own D-Bus connection and a thread. It reads a player again
-  when the player sends a signal.
-- Players ignore commands that they do not support. The library checks the
-  `Can*` properties first and returns `Error::Rejected`.
-- A seek uses `SetPosition`. When the player reports no track id, it uses a
-  relative `Seek` instead. A seek past the end of the track returns
-  `Error::Rejected`, because there `SetPosition` does nothing and `Seek` skips
-  to the next track.
-- The library has no C dependency. The TLS code of the `http` feature of
-  `now` needs a C compiler. To build a Linux binary on Windows, use the musl
-  target with the bundled linker, and leave out the `http` feature:
+<details>
+<summary>Linux and BSD</summary>
+
+- A player's id is its MPRIS bus name without `org.mpris.MediaPlayer2.`, such
+  as `vlc` or `firefox.instance_1_23`, the same as `playerctl -l` shows.
+- MPRIS has no idea of a current player, so `now` picks the first one that is
+  playing, then the first one that is paused, then the first one, in id order.
+- A watch uses its own D-Bus connection and thread, and reads a player again
+  when it sends a signal.
+- The library checks a player's `Can*` properties before each command and
+  returns `Error::Rejected` instead of letting the player ignore it.
+- Seeking uses `SetPosition`, or a relative `Seek` when the player reports no
+  track id. A seek past the end of the track is rejected, because players
+  handle it in different ways.
+- The library has no C dependencies. The TLS code behind artwork downloads in
+  `now` does, so to cross-build a Linux binary without a C toolchain, leave
+  out downloads:
 
   ```sh
   rustup target add x86_64-unknown-linux-musl
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --target x86_64-unknown-linux-musl --no-default-features
   ```
 
+</details>
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
-MIT License. See [LICENSE](LICENSE). On macOS, the library builds and embeds
-mediaremote-adapter, which has the BSD 3-Clause License. See
-`nowplaying/mediaremote-adapter/LICENSE`.
+[MIT](LICENSE). On macOS, the library builds and embeds
+[mediaremote-adapter](https://github.com/ungive/mediaremote-adapter), which is
+under the BSD 3-Clause License; see
+[its license](nowplaying/mediaremote-adapter/LICENSE).
