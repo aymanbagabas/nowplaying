@@ -259,9 +259,10 @@ impl Worker {
     /// Reads the list of sessions again, and every status.
     ///
     /// A session keeps its key while WinRT gives the same object for it.
-    /// When WinRT gives new objects, the sessions of an app keep their keys
-    /// in order, so when an app closes one of its sessions, the last key of
-    /// the app goes.
+    /// WinRT can give a new object for the same session, so then a session
+    /// takes the key of an old session of its app with the same state, as in
+    /// `locate`, and a session that closed matches no live one. Only when
+    /// the states tie or match nothing do the keys go in order.
     fn sync(&mut self) -> Result<(), Closed> {
         let players = match sessions(&self.manager) {
             Ok(players) => players,
@@ -277,7 +278,12 @@ impl Worker {
             .collect();
         for (key, player) in keys.iter_mut().zip(&players) {
             if key.is_none() {
-                *key = take(&mut old, |t| t.player.app == player.app);
+                let same_app = |t: &Tracked| t.player.app == player.app;
+                let wanted = fingerprint(&player.session).ok();
+                *key = take(&mut old, |t| {
+                    same_app(t) && wanted.is_some() && fingerprint(&t.player.session).ok() == wanted
+                })
+                .or_else(|| take(&mut old, same_app));
             }
         }
         for tracked in old.into_iter().flatten() {
