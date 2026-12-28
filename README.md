@@ -7,13 +7,13 @@
 </p>
 
 <p align="center">
-What's playing? Ask your computer, not your music app.
+Now playing, from the command line.
 </p>
 
-`now` is a small command that shows and controls whatever is playing on your
-computer: Spotify, a YouTube tab, a podcast app, VLC, anything that reports
-to the system media controls. Pause it, skip it, seek it, save its cover art,
-or watch it change from a script.
+`now` is a small command for Windows, macOS, Linux, and the BSDs. It shows
+and controls whatever is playing on your computer: Spotify, a YouTube tab, a
+podcast app, VLC, anything that reports to the system media controls. Pause
+it, skip it, seek it, save its cover art, or watch it change from a script.
 
 ```console
 $ now
