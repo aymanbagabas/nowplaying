@@ -18,8 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value};
 
 use crate::{
-    Artwork, Capabilities, Command, Error, MAX_ARTWORK, Metadata, PlaybackStatus, Repeat, Result,
-    Status,
+    Artwork, Capabilities, Command, Error, MAX_ARTWORK, MediaType, Metadata, PlaybackStatus,
+    Repeat, Result, Status,
 };
 
 const DYLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/MediaRemoteAdapter"));
@@ -328,9 +328,15 @@ impl Info {
                 .number("trackNumber")
                 .map(|n| n as u32)
                 .filter(|&n| n > 0),
+            track_count: self
+                .number("totalTrackCount")
+                .map(|n| n as u32)
+                .filter(|&n| n > 0),
             duration,
             art_url: None,
             genres: self.text("genre").into_iter().collect(),
+            composers: self.text("composer").into_iter().collect(),
+            media_type: self.text("mediaType").and_then(|t| media_type(&t)),
         };
         // Apps report the position only now and then, so while the app plays
         // the position moves on from the last report at the playback rate.
@@ -448,6 +454,19 @@ fn process_name(pid: i64) -> Option<String> {
     let len = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
     let name = String::from_utf8_lossy(buf.get(..usize::try_from(len).ok()?)?);
     (!name.is_empty()).then(|| name.into_owned())
+}
+
+/// Maps the `mediaType` string. MediaRemote does not document its values;
+/// the adapter has seen `MRMediaRemoteMediaTypeMusic` and
+/// `kMRMediaRemoteNowPlayingInfoTypeAudio`.
+fn media_type(kind: &str) -> Option<MediaType> {
+    if kind.contains("Music") || kind.contains("Audio") {
+        Some(MediaType::Audio)
+    } else if kind.contains("Video") {
+        Some(MediaType::Video)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -577,6 +596,35 @@ mod tests {
         );
         assert_eq!(commands.repeat, Some(Repeat::List));
         assert_eq!(commands.shuffle, None);
+    }
+
+    #[test]
+    fn status_reads_track_count_media_type_and_composer() {
+        let meta = |json: &str| parse(json).status(0).metadata;
+        let full = meta(
+            r#"{"processIdentifier":7,"totalTrackCount":12,"composer":"Bach",
+                "mediaType":"MRMediaRemoteMediaTypeMusic"}"#,
+        );
+        assert_eq!(full.track_count, Some(12));
+        assert_eq!(full.composers, ["Bach"]);
+        assert_eq!(full.media_type, Some(MediaType::Audio));
+        let audio =
+            meta(r#"{"processIdentifier":7,"mediaType":"kMRMediaRemoteNowPlayingInfoTypeAudio"}"#);
+        assert_eq!(audio.media_type, Some(MediaType::Audio));
+        let video =
+            meta(r#"{"processIdentifier":7,"mediaType":"kMRMediaRemoteNowPlayingInfoTypeVideo"}"#);
+        assert_eq!(video.media_type, Some(MediaType::Video));
+        let empty = meta(
+            r#"{"processIdentifier":7,"totalTrackCount":0,"composer":" ",
+                "mediaType":"MRMediaRemoteMediaTypeUnknown"}"#,
+        );
+        assert_eq!(empty.track_count, None);
+        assert!(empty.composers.is_empty());
+        assert_eq!(empty.media_type, None);
+        assert_eq!(
+            meta(r#"{"processIdentifier":7,"totalTrackCount":-1}"#).track_count,
+            None
+        );
     }
 
     #[test]

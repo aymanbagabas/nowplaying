@@ -24,7 +24,13 @@ fn main() -> nowplaying::Result<()> {
     println!("title:    {}", meta.title.as_deref().unwrap_or("-"));
     println!("artist:   {}", meta.artist.as_deref().unwrap_or("-"));
     println!("album:    {}", meta.album.as_deref().unwrap_or("-"));
+    println!(
+        "track:    {:?} of {:?}",
+        meta.track_number, meta.track_count
+    );
     println!("genres:   {}", meta.genres.join(", "));
+    println!("composer: {}", meta.composers.join(", "));
+    println!("type:     {:?}", meta.media_type);
     println!("position: {:?} of {:?}", status.position, meta.duration);
     println!("shuffle:  {:?}", status.shuffle);
     println!("repeat:   {:?}", status.repeat);

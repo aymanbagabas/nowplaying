@@ -359,6 +359,28 @@ impl fmt::Display for Repeat {
     }
 }
 
+/// The kind of media that a player plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MediaType {
+    /// Music or other sound.
+    Audio,
+    /// A video.
+    Video,
+    /// An image.
+    Image,
+}
+
+impl fmt::Display for MediaType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            MediaType::Audio => "audio",
+            MediaType::Video => "video",
+            MediaType::Image => "image",
+        })
+    }
+}
+
 /// The track that a player has now. A field is `None` when the player does
 /// not give it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -371,6 +393,8 @@ pub struct Metadata {
     /// macOS never gives this field.
     pub album_artist: Option<String>,
     pub track_number: Option<u32>,
+    /// The number of tracks on the album. MPRIS never gives this field.
+    pub track_count: Option<u32>,
     /// The length of the track. A live stream has none.
     pub duration: Option<Duration>,
     /// The address of the artwork, when the player gives one. Only MPRIS
@@ -380,6 +404,14 @@ pub struct Metadata {
     /// The genres of the track. The list is empty when the player does not
     /// give them. macOS gives at most one genre.
     pub genres: Vec<String>,
+    /// The composers of the track. The list is empty when the player does
+    /// not give them. macOS gives at most one composer, and Windows never
+    /// gives them.
+    pub composers: Vec<String>,
+    /// The kind of media. It is `None` when the player does not give it, or
+    /// gives a kind that the library does not know. MPRIS never gives this
+    /// field.
+    pub media_type: Option<MediaType>,
 }
 
 /// The artwork of a track.
