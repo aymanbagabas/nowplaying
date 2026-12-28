@@ -237,10 +237,18 @@ impl Worker {
         if dirty.contains(&Dirty::Sessions) {
             self.sync()?;
         } else {
-            for &d in dirty {
-                if let Dirty::Session(key) = d
-                    && let Some(tracked) = self.sessions.iter().find(|t| t.key == key)
-                {
+            // One change fires several events, so read each session once.
+            let mut keys: Vec<u64> = dirty
+                .iter()
+                .filter_map(|d| match d {
+                    Dirty::Session(key) => Some(*key),
+                    _ => None,
+                })
+                .collect();
+            keys.sort_unstable();
+            keys.dedup();
+            for key in keys {
+                if let Some(tracked) = self.sessions.iter().find(|t| t.key == key) {
                     self.sink.update(&key, tracked.player.status())?;
                 }
             }
