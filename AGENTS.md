@@ -139,9 +139,10 @@ and `.github/workflows/release.yml` runs it when a `v*` tag is pushed.
    git push origin main vX.Y.Z
    ```
 
-The workflow builds the binaries on a macOS runner, publishes the GitHub
+The workflow builds the binaries on a macOS runner. It publishes the GitHub
 release, the Homebrew formula, the Scoop manifest, the Nix package, the AUR
-package, and the Linux packages. Then it publishes `nowplaying-rs` and
+package, and the Linux packages. The release notes are the `[X.Y.Z]` section
+of `CHANGELOG.md`, and the workflow stops when that section is missing. Then it publishes `nowplaying-rs` and
 `nowplaying-cli` to crates.io, and skips a version that is there already.
 To publish to crates.io again, run the workflow by hand with the tag.
 

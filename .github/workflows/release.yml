@@ -73,11 +73,27 @@ jobs:
             echo "skip=" >> "$GITHUB_OUTPUT"
           fi
 
+      # The release notes are the section of CHANGELOG.md for the tag.
+      - name: Read the release notes
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          version="${TAG#v}"
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+            found { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > "$notes"
+          if ! grep -q . "$notes"; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+          echo "NOTES=$notes" >> "$GITHUB_ENV"
+
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean ${{ steps.aur.outputs.skip }}
+          args: release --clean --release-notes=${{ env.NOTES }} ${{ steps.aur.outputs.skip }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # A PAT with write access to homebrew-tap, scoop-bucket, and nur.

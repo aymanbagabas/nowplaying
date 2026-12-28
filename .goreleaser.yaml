@@ -62,31 +62,17 @@ archives:
       - README.md
       - LICENSE
       - CHANGELOG.md
+      # The macOS binary embeds mediaremote-adapter, and its BSD-3-Clause
+      # license must ship with the binary.
+      - src: nowplaying/mediaremote-adapter/LICENSE
+        dst: LICENSE-mediaremote-adapter
 
 checksum:
   name_template: "checksums.txt"
 
-changelog:
-  sort: asc
-  use: github
-  groups:
-    - title: Features
-      regexp: '^.*?feat(\(.+\))??!?:.+$'
-      order: 0
-    - title: Bug fixes
-      regexp: '^.*?fix(\(.+\))??!?:.+$'
-      order: 1
-    - title: Others
-      order: 999
-  filters:
-    exclude:
-      - '^docs:'
-      - '^test:'
-      - '^chore:'
-      - '^ci:'
-      - '^style:'
-      - '^build:'
-      - 'Merge '
+# The release workflow gives the section of CHANGELOG.md for the tag as the
+# release notes (--release-notes). Do not set changelog.disable, because it
+# also skips the release notes file.
 
 nfpms:
   - id: packages
