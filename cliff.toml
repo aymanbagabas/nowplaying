@@ -23,9 +23,10 @@ body = """
 {% if commit.breaking %}[**breaking**] {% endif %}\
 {{ commit.message | upper_first }}
 {% endfor %}\
-{% endfor %}
+{% endfor %}\
 """
 footer = """
+
 {% for release in releases -%}
 {% if release.version -%}
 {% if release.previous.version -%}
