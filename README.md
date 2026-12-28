@@ -147,6 +147,7 @@ $ now status --json
   "title": "Bohemian Rhapsody",
   "artist": "Queen",
   "album": "A Night at the Opera",
+  ...
   "position": 161.2,
   "duration": 355.0,
   ...
@@ -207,8 +208,9 @@ for the image (`bin` when the type is unknown). Use `{{` and `}}` for literal
 braces. With a template, `now` prints the name of the file it wrote.
 
 Values from the track are made safe for a file name: `/` and control
-characters become `_`, and on Windows so do `\ : * ? " < > |`, a trailing dot
-or space, and device names like `NUL`. A missing value is empty, but `now`
+characters become `_`, and on Windows so do `\ : * ? " < > |` and a trailing
+dot or space. On Windows, a device name like `NUL` also gets a `_` added
+(`NUL_`). A missing value is empty, but `now`
 refuses a name where an empty value changes where the path starts, such as
 `{album}/cover.jpg` turning into `/cover.jpg`.
 
