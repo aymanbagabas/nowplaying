@@ -141,8 +141,9 @@ and `.github/workflows/release.yml` runs it when a `v*` tag is pushed.
 
 The workflow builds the binaries on a macOS runner, publishes the GitHub
 release, the Homebrew formula, the Scoop manifest, the Nix package, the AUR
-package, and the Linux packages, and then runs
-`cargo publish --workspace`.
+package, and the Linux packages. Then it publishes `nowplaying-rs` and
+`nowplaying-cli` to crates.io, and skips a version that is there already.
+To publish to crates.io again, run the workflow by hand with the tag.
 
 Two steps of the first release must be done by hand:
 

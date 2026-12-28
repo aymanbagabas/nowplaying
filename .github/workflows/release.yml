@@ -117,8 +117,21 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@v1
         id: crates-io-auth
 
-      # Publishes nowplaying-rs, then nowplaying-cli, which depends on it.
+      # Publish nowplaying-rs first, because nowplaying-cli depends on it.
+      # Skip a version that exists, so that a re-run after a partial publish
+      # works. `cargo publish --workspace` stops when one version exists.
       - name: Publish to crates.io
-        run: cargo publish --workspace --locked
+        run: |
+          version="${TAG#v}"
+          for crate in nowplaying-rs nowplaying-cli; do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -A 'nowplaying release (github.com/aymanbagabas/nowplaying)' \
+              "https://crates.io/api/v1/crates/$crate/$version")
+            if [ "$status" = 200 ]; then
+              echo "$crate $version is on crates.io already"
+              continue
+            fi
+            cargo publish --package "$crate" --locked
+          done
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
