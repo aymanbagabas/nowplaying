@@ -148,8 +148,10 @@ To publish to crates.io again, run the workflow by hand with the tag.
 Two steps of the first release must be done by hand:
 
 - crates.io trusted publishing works only after the first version of each
-  crate is published. Publish `nowplaying-rs`, then `nowplaying-cli`, with a
-  token.
+  crate is published. Before you push the first tag, publish
+  `nowplaying-rs`, then `nowplaying-cli`, with a token. The crates job then
+  skips both crates. Then add the trusted publisher of each crate on
+  crates.io: the `aymanbagabas/nowplaying` repo and `release.yml`.
 - GoReleaser writes `pkgs/nowplaying/default.nix` in the
   `aymanbagabas/nur` repo, but the top-level `default.nix` there lists each
   package by name. After the first release, add
