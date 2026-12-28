@@ -27,6 +27,8 @@ now seek +10         go 10 seconds forward (-10 goes back)
 now -p spotify next  use the player whose id contains "spotify"
 now artwork -o cover.jpg   save the artwork of the track
 now artwork > cover.jpg    the same, through a pipe
+now artwork -o '{artist} - {album}.{ext}'   name the file from the track
+now artwork --info   print the type and the size of the artwork
 now watch            print a line for each change, until Ctrl-C
 now watch --json     the same, one JSON object for each line
 ```
@@ -51,6 +53,22 @@ the lines of the player that the query selects when the line arrives.
 is not a terminal. On a terminal, it refuses to write image data unless you
 give `-o -`. When the player gives an address that `now` cannot read, it
 prints the address on a terminal, and fails otherwise.
+
+`-o` takes a template. `{title}`, `{artist}`, `{album}` and `{id}` give the
+values of the track and the player, and `{ext}` gives the file extension of
+the image type, or `bin` when the type is not known. A missing value is
+empty, and `{{` and `}}` give braces. In a value, `/` and control characters
+become `_`, and on Windows `\ : * ? " < > |` do too. On Windows, a final
+`.` or space becomes `_`, and a device name such as `NUL` gets a `_`. When an
+empty value changes where the path starts, for example from a relative path
+to `/` or to a network path on Windows, `now` fails. With a
+template, `now` prints the name of the file that it writes. A name without
+braces is used as it is.
+
+`now artwork --info` prints the type and the size of the image, or the
+address that the player gives, without the image and without a download.
+With `--json`, it prints an object with `mime`, `size` and `url`, and a
+value that is not known is `null`.
 
 On Linux and BSD, `now` downloads artwork that a player gives as a web
 address. The `http` feature of `now` does the download, and it is on by

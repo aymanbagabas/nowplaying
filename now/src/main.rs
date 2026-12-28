@@ -1,5 +1,5 @@
 use std::io::{IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, Prefix};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -18,7 +18,7 @@ struct Cli {
     #[arg(short, long, global = true)]
     player: Option<String>,
 
-    /// Print JSON (for `status`, `list` and `watch`).
+    /// Print JSON (for `status`, `list`, `watch` and `artwork --info`).
     #[arg(long, global = true)]
     json: bool,
 
@@ -63,10 +63,20 @@ enum Cmd {
     /// On a terminal, it prints the address of artwork that it cannot read,
     /// and it refuses to write image data unless `-o -` is given. Elsewhere,
     /// an address that it cannot read is an error.
+    ///
+    /// `-o` takes a template, such as '{artist} - {album}.{ext}'. The fields
+    /// are {title}, {artist}, {album}, {id}, and {ext}, the file extension of
+    /// the image type (`bin` when the type is not known). A missing field is
+    /// empty, and `{{` and `}}` give braces. With a template, `now` prints
+    /// the name of the file that it writes.
     Artwork {
-        /// The file to write, or `-` for stdout.
+        /// The file to write, a template, or `-` for stdout.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
+        /// Print the type and the size of the image, or its address, and
+        /// not the image.
+        #[arg(long, conflicts_with = "output")]
+        info: bool,
     },
 }
 
@@ -142,25 +152,38 @@ fn run(cli: Cli) -> Result<()> {
             };
             player.set_position(target)?;
         }
-        Cmd::Artwork { output } => artwork(&player, output.as_deref())?,
+        Cmd::Artwork { info: true, .. } => artwork_info(&player, cli.json)?,
+        Cmd::Artwork { output, .. } => artwork(&player, output.as_deref())?,
     }
     Ok(())
 }
 
 fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
     const TERMINAL: &str = "refusing to write image data to a terminal; use -o FILE or -o -";
-    let artwork = player.artwork()?.ok_or("the player has no artwork")?;
+    // `-o -` asks for image data on stdout, also on a terminal.
     let terminal = output.is_none() && std::io::stdout().is_terminal();
-    let data = match artwork {
+    let output = output.filter(|&output| output != Path::new("-"));
+    let template = output
+        .and_then(Path::to_str)
+        .filter(|output| output.contains(['{', '}']));
+    // Read the track before the artwork, because a download can take long
+    // enough for the next track to start.
+    let meta = template
+        .map(|_| player.status())
+        .transpose()?
+        .map(|status| status.metadata);
+    let artwork = player.artwork()?.ok_or("the player has no artwork")?;
+    let (mime, data) = match artwork {
         Artwork::Bytes { .. } if terminal => Err(TERMINAL)?,
-        Artwork::Bytes { data, .. } => data,
+        Artwork::Bytes { mime, data } => (mime, data),
         // Check the terminal before the download, which can take a while.
         #[cfg(all(feature = "http", mpris))]
         Artwork::Url(url) if http::is_web(&url) => {
             if terminal {
                 Err(TERMINAL)?
             }
-            http::download(&url)?
+            let (mime, data) = http::download(&url)?;
+            (Some(mime), data)
         }
         // A pipe or a file expects image data, so give the address only to
         // a person.
@@ -168,17 +191,193 @@ fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
         Artwork::Url(url) => Err(format!("the artwork is only available as a URL: {url}"))?,
         _ => Err("unknown artwork kind")?,
     };
-    match output.filter(|&path| path != Path::new("-")) {
-        Some(path) => {
-            std::fs::write(path, data).map_err(|err| format!("{}: {err}", path.display()))?
+    match (template.zip(meta), output) {
+        (Some((template, meta)), _) => {
+            let ext = extension(mime.as_deref());
+            let path = expand(template, |field| match field {
+                "title" => Some(clean(meta.title.as_deref())),
+                "artist" => Some(clean(meta.artist.as_deref())),
+                "album" => Some(clean(meta.album.as_deref())),
+                "id" => Some(clean(Some(player.id()))),
+                "ext" => Some(ext.to_owned()),
+                _ => None,
+            })?;
+            if !same_start(template, &path) {
+                Err(format!(
+                    "the template {template:?} gives {path:?}, which starts at another place; a field is empty"
+                ))?
+            }
+            if path.is_empty() {
+                Err(format!(
+                    "the template {template:?} gives an empty file name"
+                ))?
+            }
+            write_file(Path::new(&path), &data)?;
+            out!("{path}")?;
         }
-        None => {
+        (None, Some(output)) => write_file(output, &data)?,
+        (None, None) => {
             let mut out = std::io::stdout().lock();
             out.write_all(&data)?;
             out.flush()?;
         }
     }
     Ok(())
+}
+
+fn write_file(path: &Path, data: &[u8]) -> Result<()> {
+    Ok(std::fs::write(path, data).map_err(|err| format!("{}: {err}", path.display()))?)
+}
+
+/// Prints what the player gives as artwork, without the image data and
+/// without a download.
+fn artwork_info(player: &Player, json: bool) -> Result<()> {
+    #[derive(Serialize)]
+    struct JsonArtwork<'a> {
+        mime: Option<&'a str>,
+        size: Option<usize>,
+        url: Option<&'a str>,
+    }
+    let artwork = player.artwork()?.ok_or("the player has no artwork")?;
+    let info = match &artwork {
+        Artwork::Bytes { mime, data } => JsonArtwork {
+            mime: mime.as_deref(),
+            size: Some(data.len()),
+            url: None,
+        },
+        Artwork::Url(url) => JsonArtwork {
+            mime: None,
+            size: None,
+            url: Some(url),
+        },
+        _ => Err("unknown artwork kind")?,
+    };
+    if json {
+        out!("{}", serde_json::to_string_pretty(&info)?)?;
+    } else if let Some(url) = info.url {
+        out!("url: {url}")?;
+    } else {
+        out!("type: {}", info.mime.unwrap_or("unknown"))?;
+        out!("size: {} bytes", info.size.unwrap_or(0))?;
+    }
+    Ok(())
+}
+
+/// Tells whether `path` starts at the same kind of place as `template`. An
+/// empty field can make `{album}/x` start at the root, or make `/{artist}/x`
+/// a network path on Windows.
+fn same_start(template: &str, path: &str) -> bool {
+    let start = |path: &str| {
+        // Win32 reads `//name` as a network path also when Rust finds no
+        // share in it.
+        let double = cfg!(windows)
+            && path
+                .as_bytes()
+                .get(..2)
+                .is_some_and(|start| start.iter().all(|&b| b == b'/' || b == b'\\'));
+        let path = Path::new(path);
+        let prefix = match path.components().next() {
+            Some(std::path::Component::Prefix(prefix)) => Some(match prefix.kind() {
+                Prefix::UNC(..) | Prefix::VerbatimUNC(..) => "network",
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => "disk",
+                Prefix::Verbatim(_) | Prefix::DeviceNS(_) => "device",
+            }),
+            _ => None,
+        };
+        (prefix, path.has_root(), double)
+    };
+    start(template) == start(path)
+}
+
+/// Replaces each `{field}` in `template` with `value(field)`, and `{{` and
+/// `}}` with one brace.
+fn expand(template: &str, value: impl Fn(&str) -> Option<String>) -> Result<String> {
+    const FIELDS: &str = "{title}, {artist}, {album}, {id}, or {ext}";
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(i) = rest.find(['{', '}']) {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if let Some(tail) = tail.strip_prefix("{{") {
+            out.push('{');
+            rest = tail;
+        } else if let Some(tail) = tail.strip_prefix("}}") {
+            out.push('}');
+            rest = tail;
+        } else if let Some(tail) = tail.strip_prefix('{') {
+            let end = tail
+                .find('}')
+                .ok_or_else(|| format!("a field in {template:?} has no closing brace"))?;
+            let field = &tail[..end];
+            let field = value(field).ok_or_else(|| {
+                format!("unknown field {{{field}}} in {template:?}; use {FIELDS}")
+            })?;
+            out.push_str(&field);
+            rest = &tail[end + 1..];
+        } else {
+            Err(format!(
+                "a closing brace in {template:?} has no field; use }}}} for a brace"
+            ))?
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Makes a metadata value safe for one part of a file name.
+fn clean(value: Option<&str>) -> String {
+    clean_for(value, cfg!(windows))
+}
+
+fn clean_for(value: Option<&str>, windows: bool) -> String {
+    let value = value.unwrap_or("");
+    // A value of `.` or `..` would name a directory.
+    if !value.is_empty() && value.chars().all(|c| c == '.') {
+        return value.replace('.', "_");
+    }
+    let bad = |c: char| c == '/' || c.is_control() || (windows && r#"\:*?"<>|"#.contains(c));
+    let mut value: String = value
+        .chars()
+        .map(|c| if bad(c) { '_' } else { c })
+        .collect();
+    if windows {
+        // Windows drops a final dot or space, so the name would change.
+        if value.ends_with(['.', ' ']) {
+            value.pop();
+            value.push('_');
+        }
+        // A device name, also with an extension, opens the device.
+        let stem = value.split('.').next().unwrap_or("").trim_end();
+        let device = ["CON", "PRN", "AUX", "NUL"]
+            .iter()
+            .any(|name| stem.eq_ignore_ascii_case(name))
+            || ["COM", "LPT"].iter().any(|name| {
+                // Windows counts the superscripts ¹ ² ³ as digits here too.
+                stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(name))
+                    && matches!(
+                        stem[3..].chars().collect::<Vec<_>>()[..],
+                        ['1'..='9' | '¹' | '²' | '³']
+                    )
+            });
+        if device {
+            value.insert(stem.len(), '_');
+        }
+    }
+    value
+}
+
+/// Gives the file extension for an image type, or `bin`.
+fn extension(mime: Option<&str>) -> String {
+    let mime = mime.unwrap_or("").to_ascii_lowercase();
+    match mime.strip_prefix("image/") {
+        Some("jpeg") => "jpg".into(),
+        Some("svg+xml") => "svg".into(),
+        Some("x-icon" | "vnd.microsoft.icon") => "ico".into(),
+        Some(sub) if !sub.is_empty() && sub.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            sub.into()
+        }
+        _ => "bin".into(),
+    }
 }
 
 fn status(player: &Player, json: bool) -> Result<()> {
@@ -551,6 +750,65 @@ impl std::str::FromStr for Seek {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn templates_expand() {
+        let value = |field: &str| (field == "ext").then(|| "png".to_owned());
+        assert_eq!(expand("cover.{ext}", value).unwrap(), "cover.png");
+        assert_eq!(expand("{{a}}.{ext}", value).unwrap(), "{a}.png");
+        assert!(expand("{nope}", value).is_err());
+        assert!(expand("{ext", value).is_err());
+        assert!(expand("a}b", value).is_err());
+    }
+
+    #[test]
+    fn empty_fields_keep_the_start_of_the_path() {
+        assert!(same_start("{album}/x", "Album/x"));
+        assert!(!same_start("{album}/x", "/x"));
+        assert!(same_start("{title}", "日本"));
+        #[cfg(not(windows))]
+        assert!(same_start("/{artist}/x", "//x"));
+        #[cfg(windows)]
+        {
+            assert!(!same_start("/{artist}/x", "//x"));
+            assert!(!same_start(r"\{artist}\{album}", r"\\Album"));
+            assert!(same_start(
+                r"\\server\share\{album}",
+                r"\\server\share\Album"
+            ));
+            assert!(!same_start("/{artist}/{album}", "//Album/x"));
+            assert!(!same_start(r"\{artist}\{album}", r"\\Album\x"));
+            assert!(same_start(r"C:\{artist}", r"C:\Artist"));
+        }
+    }
+
+    #[test]
+    fn values_are_safe_in_file_names() {
+        assert_eq!(clean(Some("AC/DC\n")), "AC_DC_");
+        assert_eq!(clean(Some("..")), "__");
+        assert_eq!(clean(Some("...And Justice")), "...And Justice");
+        assert_eq!(clean(None), "");
+        assert_eq!(clean_for(Some("a\\b:c"), true), "a_b_c");
+        assert_eq!(clean_for(Some("Nul"), true), "Nul_");
+        assert_eq!(clean_for(Some("com1.txt"), true), "com1_.txt");
+        assert_eq!(clean_for(Some("Console"), true), "Console");
+        assert_eq!(clean_for(Some("COM0"), true), "COM0");
+        assert_eq!(clean_for(Some("lpt²"), true), "lpt²_");
+        assert_eq!(clean_for(Some("COM10"), true), "COM10");
+        assert_eq!(clean_for(Some("Cé1"), true), "Cé1");
+        assert_eq!(clean_for(Some("Song."), true), "Song_");
+        assert_eq!(clean_for(Some("Nul"), false), "Nul");
+    }
+
+    #[test]
+    fn extensions_follow_the_type() {
+        assert_eq!(extension(Some("image/jpeg")), "jpg");
+        assert_eq!(extension(Some("Image/PNG")), "png");
+        assert_eq!(extension(Some("image/svg+xml")), "svg");
+        assert_eq!(extension(Some("image/x-weird")), "bin");
+        assert_eq!(extension(Some("text/html")), "bin");
+        assert_eq!(extension(None), "bin");
+    }
 
     fn secs(s: f64) -> Duration {
         Duration::from_secs_f64(s)
