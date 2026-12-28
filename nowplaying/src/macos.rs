@@ -96,15 +96,15 @@ impl Player {
     }
 
     pub fn command(&self, command: Command) -> Result<()> {
+        let info = self.read(false)?;
         let id = match command {
             Command::Play => PLAY,
             Command::Pause => PAUSE,
-            Command::Toggle => TOGGLE,
+            Command::Toggle => info.toggle(),
             Command::Stop => STOP,
             Command::Next => NEXT,
             Command::Previous => PREVIOUS,
         };
-        self.read(false)?;
         // The adapter checks that the app supports the command.
         self.adapter
             .run(&["send", &id.to_string()], command.name())?;
@@ -323,7 +323,7 @@ impl Info {
     /// MediaRemote has a stopped state, but the adapter reports only whether
     /// the app plays, so a stopped app shows as paused.
     fn status(&self, now: i64) -> Status {
-        let playing = self.map.get("playing").and_then(Value::as_bool) == Some(true);
+        let playing = self.playing();
         let duration = self
             .micros("durationMicros")
             .filter(|&n| n > 0)
@@ -387,20 +387,35 @@ impl Info {
         }
     }
 
-    fn capabilities(&self) -> Capabilities {
-        let mut enabled = Vec::new();
-        for command in self.commands() {
-            if command.get("enabled").and_then(Value::as_bool) == Some(true)
-                && let Some(id) = command.get("id").and_then(Value::as_i64)
-            {
-                enabled.push(id);
-            }
+    fn playing(&self) -> bool {
+        self.map.get("playing").and_then(Value::as_bool) == Some(true)
+    }
+
+    fn can(&self, id: i64) -> bool {
+        self.commands().any(|command| {
+            command.get("enabled").and_then(Value::as_bool) == Some(true)
+                && command.get("id").and_then(Value::as_i64) == Some(id)
+        })
+    }
+
+    /// The command that toggles playback. Some apps, such as Safari, accept
+    /// play and pause but not toggle, so then it is play or pause.
+    fn toggle(&self) -> i64 {
+        if self.can(TOGGLE) {
+            TOGGLE
+        } else if self.playing() {
+            PAUSE
+        } else {
+            PLAY
         }
-        let can = |id| enabled.contains(&id);
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        let can = |id| self.can(id);
         Capabilities {
             play: can(PLAY),
             pause: can(PAUSE),
-            toggle: can(TOGGLE),
+            toggle: can(self.toggle()),
             stop: can(STOP),
             next: can(NEXT),
             previous: can(PREVIOUS),
@@ -634,6 +649,25 @@ mod tests {
             meta(r#"{"processIdentifier":7,"totalTrackCount":-1}"#).track_count,
             None
         );
+    }
+
+    #[test]
+    fn toggle_falls_back_to_play_or_pause() {
+        let info = |playing: bool, ids: &[i64]| {
+            let commands: Vec<String> = ids
+                .iter()
+                .map(|id| format!(r#"{{"id":{id},"enabled":true}}"#))
+                .collect();
+            parse(&format!(
+                r#"{{"processIdentifier":7,"playing":{playing},"supportedCommands":[{}]}}"#,
+                commands.join(",")
+            ))
+        };
+        assert_eq!(info(true, &[PLAY, PAUSE, TOGGLE]).toggle(), TOGGLE);
+        assert_eq!(info(true, &[PLAY, PAUSE]).toggle(), PAUSE);
+        assert_eq!(info(false, &[PLAY, PAUSE]).toggle(), PLAY);
+        assert!(info(false, &[PLAY, PAUSE]).status(0).capabilities.toggle);
+        assert!(!info(false, &[PAUSE]).status(0).capabilities.toggle);
     }
 
     #[test]
