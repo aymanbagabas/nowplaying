@@ -156,7 +156,7 @@ impl Player {
         let reported_rate = optional(info.PlaybackRate())?
             .map(|r| r.Value())
             .transpose()?;
-        let rate = reported_rate.unwrap_or(1.0);
+        let rate = reported_rate.filter(|r| r.is_finite()).unwrap_or(1.0);
         let shuffle = optional(info.IsShuffleActive())?
             .map(|s| s.Value())
             .transpose()?;
@@ -323,7 +323,7 @@ impl Timeline {
         }
         let mut position = self.position;
         if playing && self.updated > 0 && now > self.updated {
-            position += ((now - self.updated) as f64 * rate) as i64;
+            position = position.saturating_add(((now - self.updated) as f64 * rate) as i64);
         }
         Some(ticks_to_duration(
             position.clamp(self.start, self.end) - self.start,
@@ -368,6 +368,11 @@ mod tests {
         let now = 2_000 * SECOND;
         assert_eq!(
             timeline().position(true, 1.0, now),
+            Some(Duration::from_secs(180))
+        );
+        // An app can publish any rate. A huge one must not overflow.
+        assert_eq!(
+            timeline().position(true, 1e300, now),
             Some(Duration::from_secs(180))
         );
     }
