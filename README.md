@@ -53,7 +53,7 @@ brew install aymanbagabas/tap/nowplaying
 ### WinGet (Windows)
 
 ```sh
-winget install aymanbagabas.nowplaying
+winget install AymanBagabas.NowPlaying
 ```
 
 ### Scoop (Windows)
