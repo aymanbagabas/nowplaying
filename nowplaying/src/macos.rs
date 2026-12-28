@@ -75,12 +75,14 @@ impl Client {
     /// The sessions are the processes of the now playing apps.
     pub fn watch(&self, sink: Sink<i64>) -> Result<Watch> {
         self.adapter.repair()?;
-        let mut child = self
-            .adapter
-            .command()
+        let mut child = Process::new("/usr/bin/perl")
+            .args(["-e", ORPHAN_GUARD, "--"])
+            .arg(&self.adapter.script)
+            .arg(&self.adapter.framework)
             .args(["stream", "--micros", "--no-diff"])
             .args(["--no-artwork", "--allow-missing-title"])
-            .stdin(Stdio::null())
+            .env_clear()
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -98,6 +100,28 @@ impl Client {
     }
 }
 
+/// Runs the adapter script, given as the first argument, in a process that
+/// stops when the stdin pipe closes. The kernel closes the pipe when this
+/// process ends, even when a signal ends it and `Watch::drop` never runs.
+/// A forked watcher waits for the end of stdin, then stops the adapter. It
+/// closes its copies of stdout and stderr, so that the stream still ends
+/// when the adapter ends by itself.
+const ORPHAN_GUARD: &str = r#"
+my $adapter = $$;
+my $watcher = fork() // die "fork: $!";
+if ($watcher == 0) {
+    close STDOUT;
+    close STDERR;
+    1 while sysread(STDIN, my $buf, 4096);
+    kill "KILL", $adapter if getppid() == $adapter;
+    exit 0;
+}
+close STDIN;
+$0 = shift @ARGV;
+do $0;
+die $@ if $@;
+"#;
+
 /// The adapter `stream` process, which stops on drop.
 pub(crate) struct Watch {
     child: Child,
@@ -108,6 +132,7 @@ impl Drop for Watch {
     fn drop(&mut self) {
         // The output pipes close when the process ends, so the reader
         // thread ends too.
+        drop(self.child.stdin.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
         if let Some(reader) = self.reader.take() {
