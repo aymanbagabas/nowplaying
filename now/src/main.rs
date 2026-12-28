@@ -283,7 +283,15 @@ fn watch(client: &Client, query: Option<&str>, json: bool) -> Result<()> {
     let mut watch = client.watch()?;
     // The players that are there now, for the `-p` query.
     let mut live: Vec<String> = Vec::new();
-    while let Some(event) = watch.next() {
+    loop {
+        // Events can stop for a long time, so look for a closed stdout
+        // between them. Else `now watch | head -1` waits for the next event.
+        let Some(event) = watch.next_timeout(Duration::from_millis(500)) else {
+            if watch.is_finished() || stdout_closed() {
+                break;
+            }
+            continue;
+        };
         let event = match event {
             Ok(event) => event,
             Err(err) if watch.is_finished() => return Err(err.into()),
@@ -319,6 +327,28 @@ fn watch(client: &Client, query: Option<&str>, json: bool) -> Result<()> {
         std::io::stdout().flush()?;
     }
     Ok(())
+}
+
+/// Tells whether the reader of stdout went away, for example when stdout
+/// is a pipe to `head` that exited.
+#[cfg(unix)]
+fn stdout_closed() -> bool {
+    // macOS gives POLLHUP for a closed pipe only when POLLIN is asked for.
+    // A terminal can give POLLIN for a key press, so look only for HUP and ERR.
+    let mut fd = libc::pollfd {
+        fd: libc::STDOUT_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `fd` is one valid pollfd, and the timeout is 0.
+    let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+    ready > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR) != 0
+}
+
+// Windows has no cheap check for a closed pipe, so the next write finds it.
+#[cfg(not(unix))]
+fn stdout_closed() -> bool {
+    false
 }
 
 /// Tells whether `query` selects `id` among the `live` ids, with the rules
