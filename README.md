@@ -217,8 +217,8 @@ refuses a name where an empty value changes where the path starts, such as
 `{album}/cover.jpg` turning into `/cover.jpg`.
 
 `now` won't print image data to your terminal. Give it `-o -` if you really
-mean it. When a player only offers an address that `now` can't read, it prints
-the address on a terminal and fails in a pipe.
+mean it. When a player only offers an address that `now` can't read, `now artwork`
+prints the address on a terminal. With `-o` or in a pipe, it fails.
 
 <details>
 <summary>Artwork downloads and proxies (Linux and BSD)</summary>
