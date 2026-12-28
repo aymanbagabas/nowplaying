@@ -1,9 +1,10 @@
 # GoReleaser config for nowplaying. It builds the `now` CLI with cargo and
 # cargo-zigbuild, and publishes archives, checksums, Linux packages, a
-# Homebrew formula, a Scoop manifest, a Nix package (to the aymanbagabas/nur
-# repo), and an AUR package. CI needs zig, cargo-zigbuild, and nix-hash (the
-# Nix pipe runs it), plus a TAP_GITHUB_TOKEN secret with write access to the
-# tap, bucket, and nur repos. See .github/workflows/release.yml.
+# Homebrew formula, a Scoop manifest, a WinGet manifest (to the
+# aymanbagabas/winget-pkgs fork), a Nix package (to the aymanbagabas/nur repo),
+# and an AUR package. CI needs zig, cargo-zigbuild, and nix-hash (the Nix pipe
+# runs it), plus a TAP_GITHUB_TOKEN secret with write access to the tap,
+# bucket, nur, and winget-pkgs fork repos. See .github/workflows/release.yml.
 version: 2
 
 project_name: nowplaying
@@ -123,6 +124,38 @@ scoops:
     homepage: https://github.com/aymanbagabas/nowplaying
     description: Read and control the media player that is playing now.
     license: MIT
+    commit_author:
+      name: Ayman Bagabas
+      email: ayman.bagabas@gmail.com
+
+# Pushes the manifest to the nowplaying-<version> branch on the
+# aymanbagabas/winget-pkgs fork. Open the PR to microsoft/winget-pkgs by hand:
+# the Microsoft enterprise rejects classic PATs that live longer than 8 days,
+# so CI can't open it.
+winget:
+  - name: nowplaying
+    package_identifier: AymanBagabas.NowPlaying
+    package_name: nowplaying
+    publisher: Ayman Bagabas
+    publisher_url: https://github.com/aymanbagabas
+    publisher_support_url: https://github.com/aymanbagabas/nowplaying/issues
+    author: Ayman Bagabas
+    homepage: https://github.com/aymanbagabas/nowplaying
+    short_description: Read and control the media player that is playing now.
+    license: MIT
+    license_url: https://github.com/aymanbagabas/nowplaying/blob/main/LICENSE
+    release_notes_url: https://github.com/aymanbagabas/nowplaying/releases/tag/{{ .Tag }}
+    tags:
+      - media
+      - music
+      - now-playing
+      - cli
+      - terminal
+    repository:
+      owner: aymanbagabas
+      name: winget-pkgs
+      branch: "nowplaying-{{ .Version }}"
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
     commit_author:
       name: Ayman Bagabas
       email: ayman.bagabas@gmail.com

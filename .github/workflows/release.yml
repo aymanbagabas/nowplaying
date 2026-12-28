@@ -96,7 +96,8 @@ jobs:
           args: release --clean --release-notes=${{ env.NOTES }} ${{ steps.aur.outputs.skip }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # A PAT with write access to homebrew-tap, scoop-bucket, and nur.
+          # A PAT with write access to homebrew-tap, scoop-bucket, nur, and the
+          # winget-pkgs fork.
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
           FURY_ACCOUNT: ${{ secrets.FURY_ACCOUNT }}
