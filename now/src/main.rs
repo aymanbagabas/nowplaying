@@ -268,6 +268,13 @@ fn artwork_info(player: &Player, json: bool) -> Result<()> {
 /// a network path on Windows.
 fn same_start(template: &str, path: &str) -> bool {
     let start = |path: &str| {
+        // Win32 reads `//name` as a network path also when Rust finds no
+        // share in it.
+        let double = cfg!(windows)
+            && path
+                .as_bytes()
+                .get(..2)
+                .is_some_and(|start| start.iter().all(|&b| b == b'/' || b == b'\\'));
         let path = Path::new(path);
         let prefix = match path.components().next() {
             Some(std::path::Component::Prefix(prefix)) => Some(match prefix.kind() {
@@ -277,7 +284,7 @@ fn same_start(template: &str, path: &str) -> bool {
             }),
             _ => None,
         };
-        (prefix, path.has_root())
+        (prefix, path.has_root(), double)
     };
     start(template) == start(path)
 }
@@ -755,9 +762,17 @@ mod tests {
     fn empty_fields_keep_the_start_of_the_path() {
         assert!(same_start("{album}/x", "Album/x"));
         assert!(!same_start("{album}/x", "/x"));
+        assert!(same_start("{title}", "日本"));
+        #[cfg(not(windows))]
         assert!(same_start("/{artist}/x", "//x"));
         #[cfg(windows)]
         {
+            assert!(!same_start("/{artist}/x", "//x"));
+            assert!(!same_start(r"\{artist}\{album}", r"\\Album"));
+            assert!(same_start(
+                r"\\server\share\{album}",
+                r"\\server\share\Album"
+            ));
             assert!(!same_start("/{artist}/{album}", "//Album/x"));
             assert!(!same_start(r"\{artist}\{album}", r"\\Album\x"));
             assert!(same_start(r"C:\{artist}", r"C:\Artist"));
