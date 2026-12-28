@@ -160,6 +160,8 @@ fn run(cli: Cli) -> Result<()> {
 
 fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
     const TERMINAL: &str = "refusing to write image data to a terminal; use -o FILE or -o -";
+    // `-o -` asks for image data on stdout, also on a terminal.
+    let terminal = output.is_none() && std::io::stdout().is_terminal();
     let output = output.filter(|&output| output != Path::new("-"));
     let template = output
         .and_then(Path::to_str)
@@ -171,7 +173,6 @@ fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
         .transpose()?
         .map(|status| status.metadata);
     let artwork = player.artwork()?.ok_or("the player has no artwork")?;
-    let terminal = output.is_none() && std::io::stdout().is_terminal();
     let (mime, data) = match artwork {
         Artwork::Bytes { .. } if terminal => Err(TERMINAL)?,
         Artwork::Bytes { mime, data } => (mime, data),
