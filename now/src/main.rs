@@ -1,5 +1,5 @@
 use std::io::{IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, Prefix};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -202,10 +202,9 @@ fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
                 "ext" => Some(ext.to_owned()),
                 _ => None,
             })?;
-            // An empty first field must not move the file to the root.
-            if Path::new(&path).has_root() && !Path::new(template).has_root() {
+            if !same_start(template, &path) {
                 Err(format!(
-                    "the template {template:?} gives the absolute path {path:?}; a field is empty"
+                    "the template {template:?} gives {path:?}, which starts at another place; a field is empty"
                 ))?
             }
             if path.is_empty() {
@@ -262,6 +261,25 @@ fn artwork_info(player: &Player, json: bool) -> Result<()> {
         out!("size: {} bytes", info.size.unwrap_or(0))?;
     }
     Ok(())
+}
+
+/// Tells whether `path` starts at the same kind of place as `template`. An
+/// empty field can make `{album}/x` start at the root, or make `/{artist}/x`
+/// a network path on Windows.
+fn same_start(template: &str, path: &str) -> bool {
+    let start = |path: &str| {
+        let path = Path::new(path);
+        let prefix = match path.components().next() {
+            Some(std::path::Component::Prefix(prefix)) => Some(match prefix.kind() {
+                Prefix::UNC(..) | Prefix::VerbatimUNC(..) => "network",
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => "disk",
+                Prefix::Verbatim(_) | Prefix::DeviceNS(_) => "device",
+            }),
+            _ => None,
+        };
+        (prefix, path.has_root())
+    };
+    start(template) == start(path)
 }
 
 /// Replaces each `{field}` in `template` with `value(field)`, and `{{` and
@@ -731,6 +749,19 @@ mod tests {
         assert!(expand("{nope}", value).is_err());
         assert!(expand("{ext", value).is_err());
         assert!(expand("a}b", value).is_err());
+    }
+
+    #[test]
+    fn empty_fields_keep_the_start_of_the_path() {
+        assert!(same_start("{album}/x", "Album/x"));
+        assert!(!same_start("{album}/x", "/x"));
+        assert!(same_start("/{artist}/x", "//x"));
+        #[cfg(windows)]
+        {
+            assert!(!same_start("/{artist}/{album}", "//Album/x"));
+            assert!(!same_start(r"\{artist}\{album}", r"\\Album\x"));
+            assert!(same_start(r"C:\{artist}", r"C:\Artist"));
+        }
     }
 
     #[test]
