@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-white.svg">
+    <img src="assets/logo-black.svg" alt="|&gt;" width="120">
+  </picture>
+</p>
+
 <h1 align="center">nowplaying</h1>
 
 <p align="center">
