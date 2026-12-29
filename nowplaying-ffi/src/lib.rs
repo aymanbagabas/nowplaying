@@ -751,16 +751,17 @@ mod tests {
             .generate()
             .unwrap()
             .write(&mut header);
-        let header = String::from_utf8(header).unwrap();
+        // On Windows, Git can check out the sources and the header with CRLF
+        // line ends, and cbindgen copies the CR of the doc comments.
+        let header = String::from_utf8(header).unwrap().replace('\r', "");
         let path = dir.join("include/nowplaying.h");
         if std::env::var_os("NOWPLAYING_UPDATE_HEADER").is_some() {
             std::fs::write(&path, header).unwrap();
             return;
         }
-        // Git can check the file out with CRLF line ends on Windows.
         let committed = std::fs::read_to_string(&path)
             .unwrap_or_default()
-            .replace("\r\n", "\n");
+            .replace('\r', "");
         assert!(
             committed == header,
             "include/nowplaying.h is out of date. Run \
