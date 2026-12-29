@@ -59,6 +59,7 @@ jobs:
           cargo build -p nowplaying-ffi
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           cl /nologo /W4 /WX /I nowplaying-ffi\include nowplaying-ffi\examples\status.c /Fe:target\status.exe /link target\debug\nowplaying.dll.lib
+          cl /nologo /W4 /WX /MD /I nowplaying-ffi\include nowplaying-ffi\examples\status.c /Fe:target\status-static.exe /link target\debug\nowplaying.lib kernel32.lib ntdll.lib userenv.lib ws2_32.lib dbghelp.lib synchronization.lib
 
   # The CLI is checked without its http feature: aws-lc-sys, which http
   # needs, must have a C cross compiler for the target.
