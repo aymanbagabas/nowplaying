@@ -1,13 +1,11 @@
-<h1 align="center">nowplaying</h1>
+<p align="center">
+  <img src="assets/banner.png" alt="|&gt; nowplaying. Now playing, from the command line." width="640">
+</p>
 
 <p align="center">
   <a href="https://crates.io/crates/nowplaying-cli"><img src="https://img.shields.io/crates/v/nowplaying-cli.svg" alt="Crates.io"></a>
   <a href="https://docs.rs/nowplaying-rs"><img src="https://img.shields.io/docsrs/nowplaying-rs" alt="docs.rs"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-</p>
-
-<p align="center">
-Now playing, from the command line.
 </p>
 
 <p align="center">
