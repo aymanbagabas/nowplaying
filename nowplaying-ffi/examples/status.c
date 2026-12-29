@@ -80,12 +80,12 @@ int main(void) {
   printf("%-13s %s\n", "id:", nowplaying_player_id(player));
   printf("%-13s %s\n", "app:", nowplaying_player_app(player));
   printf("%-13s %s\n", "playback:", playback(status->playback));
-  printf("%-13s %s\n", "title:", text(status->metadata.title));
-  printf("%-13s %s\n", "artist:", text(status->metadata.artist));
-  printf("%-13s %s\n", "album:", text(status->metadata.album));
+  printf("%-13s %s\n", "title:", text(status->metadata->title));
+  printf("%-13s %s\n", "artist:", text(status->metadata->artist));
+  printf("%-13s %s\n", "album:", text(status->metadata->album));
   print_time("position:", status->has_position, status->position_us);
-  print_time("duration:", status->metadata.has_duration,
-             status->metadata.duration_us);
+  print_time("duration:", status->metadata->has_duration,
+             status->metadata->duration_us);
   printf("%-13s", "capabilities:");
   for (i = 0; i < sizeof capabilities / sizeof capabilities[0]; i++) {
     if (status->capabilities & capabilities[i].bit)

@@ -127,7 +127,7 @@ typedef uint32_t NowPlayingMediaType;
 /**
  * The track that a player has now. The strings are UTF-8, and NULL when
  * the player does not give them. The struct belongs to its
- * `NowPlayingStatus`.
+ * `NowPlayingStatus`, and `nowplaying_status_free` frees it.
  */
 typedef struct NowPlayingMetadata {
   const char *title;
@@ -194,7 +194,12 @@ typedef uint32_t NowPlayingRepeat;
  */
 typedef struct NowPlayingStatus {
   NowPlayingPlayback playback;
-  struct NowPlayingMetadata metadata;
+  /**
+   * The current track. It is never NULL. It is a pointer, so that a later
+   * version can add fields to `NowPlayingMetadata` and the fields of this
+   * struct stay at the same offsets.
+   */
+  const struct NowPlayingMetadata *metadata;
   /**
    * The playback position, estimated to the time of the read.
    */

@@ -51,7 +51,7 @@ int main(void) {
     fprintf(stderr, "%s\n", error ? error : "no player");
   } else {
     printf("%s: %s\n", nowplaying_player_id(player),
-           status->metadata.title ? status->metadata.title : "-");
+           status->metadata->title ? status->metadata->title : "-");
   }
 
   nowplaying_status_free(status);

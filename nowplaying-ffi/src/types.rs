@@ -72,7 +72,7 @@ pub const NOWPLAYING_EVENT_CURRENT: NowPlayingEventKind = 2;
 
 /// The track that a player has now. The strings are UTF-8, and NULL when
 /// the player does not give them. The struct belongs to its
-/// `NowPlayingStatus`.
+/// `NowPlayingStatus`, and `nowplaying_status_free` frees it.
 #[repr(C)]
 pub struct NowPlayingMetadata {
     pub title: *const c_char,
@@ -110,7 +110,10 @@ pub struct NowPlayingMetadata {
 #[repr(C)]
 pub struct NowPlayingStatus {
     pub playback: NowPlayingPlayback,
-    pub metadata: NowPlayingMetadata,
+    /// The current track. It is never NULL. It is a pointer, so that a later
+    /// version can add fields to `NowPlayingMetadata` and the fields of this
+    /// struct stay at the same offsets.
+    pub metadata: *const NowPlayingMetadata,
     /// The playback position, estimated to the time of the read.
     pub has_position: bool,
     pub position_us: u64,
@@ -279,9 +282,23 @@ fn metadata(m: &Metadata, strings: &mut Strings) -> NowPlayingMetadata {
     }
 }
 
+/// The memory of a C status: its strings, and its metadata, which is kept
+/// as a raw pointer for the same reason as the strings.
+struct StatusStorage {
+    _strings: Strings,
+    metadata: *mut NowPlayingMetadata,
+}
+
+impl Drop for StatusStorage {
+    fn drop(&mut self) {
+        drop(unsafe { Box::from_raw(self.metadata) });
+    }
+}
+
 /// Allocates a C status. Free it with [`free_status`].
 pub(crate) fn status(s: &Status) -> *mut NowPlayingStatus {
     let mut strings = Strings::default();
+    let metadata = Box::into_raw(Box::new(metadata(&s.metadata, &mut strings)));
     let c = s.capabilities;
     let capabilities = [
         (c.play, NOWPLAYING_CAN_PLAY),
@@ -297,7 +314,7 @@ pub(crate) fn status(s: &Status) -> *mut NowPlayingStatus {
     .fold(0, |bits, (_, bit)| bits | bit);
     let value = NowPlayingStatus {
         playback: playback(s.playback),
-        metadata: metadata(&s.metadata, &mut strings),
+        metadata,
         has_position: s.position.is_some(),
         position_us: s.position.map_or(0, micros),
         capabilities,
@@ -307,14 +324,20 @@ pub(crate) fn status(s: &Status) -> *mut NowPlayingStatus {
         has_rate: s.rate.is_some(),
         rate: s.rate.unwrap_or(0.0),
     };
-    into_raw(value, strings)
+    into_raw(
+        value,
+        StatusStorage {
+            _strings: strings,
+            metadata,
+        },
+    )
 }
 
 /// # Safety
 ///
 /// `p` must be NULL, or come from [`status`] and not be freed yet.
 pub(crate) unsafe fn free_status(p: *mut NowPlayingStatus) {
-    unsafe { free_raw::<NowPlayingStatus, Strings>(p) }
+    unsafe { free_raw::<NowPlayingStatus, StatusStorage>(p) }
 }
 
 /// Allocates a C artwork, or gives `None` for a kind of artwork that this
@@ -448,7 +471,7 @@ mod tests {
         };
         let p = status(&s);
         let c = unsafe { &*p };
-        let m = &c.metadata;
+        let m = unsafe { &*c.metadata };
         assert_eq!(c.playback, NOWPLAYING_PLAYBACK_PLAYING);
         assert_eq!(text(m.title), Some("Song"));
         assert_eq!(text(m.artist), Some("Artist"));
@@ -473,7 +496,7 @@ mod tests {
     fn status_without_optional_fields() {
         let p = status(&Status::default());
         let c = unsafe { &*p };
-        let m = &c.metadata;
+        let m = unsafe { &*c.metadata };
         assert_eq!(c.playback, NOWPLAYING_PLAYBACK_UNKNOWN);
         assert!(m.title.is_null() && m.artist.is_null() && m.art_url.is_null());
         assert!(!m.has_track_number && !m.has_track_count && !m.has_duration);
