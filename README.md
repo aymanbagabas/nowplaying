@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="|&gt;" width="120">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" alt="|&gt;" width="120">
+  </picture>
 </p>
 
 <h1 align="center">nowplaying</h1>
