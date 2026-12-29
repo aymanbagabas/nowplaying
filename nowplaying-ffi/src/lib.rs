@@ -86,15 +86,20 @@ pub extern "C" fn nowplaying_last_error() -> *const c_char {
 }
 
 /// Writes `value` to `out` when `out` is not NULL, and gives `out` back as
-/// a reference.
+/// a reference. The caller's variable can be uninitialized, so the value is
+/// written before a reference to it exists.
 ///
 /// # Safety
 ///
 /// `out` must be NULL or valid for writes.
 unsafe fn reset<'a, T>(out: *mut T, value: T) -> Option<&'a mut T> {
-    let out = unsafe { out.as_mut() }?;
-    *out = value;
-    Some(out)
+    if out.is_null() {
+        return None;
+    }
+    unsafe {
+        out.write(value);
+        Some(&mut *out)
+    }
 }
 
 fn required<T>(out: Option<T>, name: &str) -> Result<T, Failure> {
