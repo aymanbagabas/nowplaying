@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" alt="|&gt;" width="120">
+  </picture>
+</p>
+
 <h1 align="center">nowplaying</h1>
 
 <p align="center">
@@ -7,7 +14,7 @@
 </p>
 
 <p align="center">
-Now playing, from the command line.
+Now playing, everywhere you code.
 </p>
 
 <p align="center">
@@ -18,6 +25,8 @@ Now playing, from the command line.
 and controls whatever is playing on your computer: Spotify, a YouTube tab, a
 podcast app, VLC, anything that reports to the system media controls. Pause
 it, skip it, seek it, save its cover art, or watch it change from a script.
+The same features are in a Rust library, [`nowplaying-rs`](#library), for
+your own programs.
 
 ```console
 $ now

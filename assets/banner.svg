@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <rect width="1280" height="640" fill="#1e1e2e"/>
+  <text x="640" y="290" text-anchor="middle" font-family="JetBrains Mono" font-weight="800" font-size="120">
+    <tspan fill="#cdd6f4">|</tspan><tspan fill="#f5c2e7">&gt;</tspan><tspan fill="#cdd6f4" dx="40">nowplaying</tspan>
+  </text>
+  <text x="640" y="390" text-anchor="middle" font-family="JetBrains Mono" font-weight="400" font-size="40" fill="#a6adc8">Now playing, everywhere you code.</text>
+  <text x="640" y="450" text-anchor="middle" font-family="JetBrains Mono" font-weight="400" font-size="28" fill="#6c7086">Windows · macOS · Linux · BSD</text>
+</svg>

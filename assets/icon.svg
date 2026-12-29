@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" rx="200" fill="#1e1e2e"/>
+  <g font-family="JetBrains Mono" font-weight="800" font-size="460" dominant-baseline="central" text-anchor="middle">
+    <text x="372" y="512" fill="#cdd6f4">|</text>
+    <text x="582" y="512" fill="#f5c2e7">&gt;</text>
+  </g>
+</svg>

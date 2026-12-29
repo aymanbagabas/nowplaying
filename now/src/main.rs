@@ -12,7 +12,7 @@ mod http;
 
 /// Read and control the media player that is playing now.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = "now", version, before_help = concat!("|> now ", env!("CARGO_PKG_VERSION")))]
 struct Cli {
     /// The player to use (a full or partial id from `now list`).
     #[arg(short, long, global = true)]
