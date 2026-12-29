@@ -42,6 +42,23 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
       - run: cargo test --workspace
+      # Builds the C example against the shared and the static library. It
+      # does not run it, because CI has no media player.
+      - name: build the C example
+        if: runner.os != 'Windows'
+        run: |
+          cargo build -p nowplaying-ffi
+          libs=$(cargo rustc -q -p nowplaying-ffi --crate-type staticlib -- --print native-static-libs 2>&1 | sed -n 's/.*native-static-libs: //p')
+          cc -Wall -Wextra -Werror -std=c99 -I nowplaying-ffi/include nowplaying-ffi/examples/status.c -L target/debug -lnowplaying -o target/status
+          cc -Wall -Wextra -Werror -std=c99 -I nowplaying-ffi/include nowplaying-ffi/examples/status.c target/debug/libnowplaying.a $libs -o target/status-static
+          c++ -Wall -Werror -fsyntax-only -x c++ -I nowplaying-ffi/include nowplaying-ffi/examples/status.c
+      - name: build the C example
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          cargo build -p nowplaying-ffi
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /W4 /WX /I nowplaying-ffi\include nowplaying-ffi\examples\status.c /Fe:target\status.exe /link target\debug\nowplaying.dll.lib
 
   # The CLI is checked without its http feature: aws-lc-sys, which http
   # needs, must have a C cross compiler for the target.
