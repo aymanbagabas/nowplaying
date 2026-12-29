@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
-nowplaying = { package = "nowplaying-rs", version = "0.1.0", path = "../nowplaying" }
+nowplaying = { package = "nowplaying-rs", version = "0.1.1", path = "../nowplaying" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 
