@@ -10,6 +10,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 - Windows arm64 binaries: a release archive, the Scoop and WinGet
   manifests, and cargo-binstall support.
+- The `|>` logo at the start of `now --help`.
+
+### Changed
+
+- `now --version` prints `now 0.1.1`. It printed the package name,
+  `nowplaying-cli`, before.
 
 ## [0.1.0] - 2026-12-29
 
