@@ -4,6 +4,13 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-29
+
+### Added
+
+- Windows arm64 binaries: a release archive, the Scoop and WinGet
+  manifests, and cargo-binstall support.
+
 ## [0.1.0] - 2026-12-29
 
 The first release of the Rust rewrite.
@@ -28,4 +35,5 @@ The first release of the Rust rewrite.
 - Artwork downloads for MPRIS players that give a web address, with the proxy
   settings of the environment.
 
+[0.1.1]: https://github.com/aymanbagabas/nowplaying/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aymanbagabas/nowplaying/releases/tag/v0.1.0
