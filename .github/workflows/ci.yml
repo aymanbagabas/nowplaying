@@ -48,7 +48,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cargo build -p nowplaying-ffi
-          libs=$(cargo rustc -q -p nowplaying-ffi --crate-type staticlib -- --print native-static-libs 2>&1 | sed -n 's/.*native-static-libs: //p')
+          libs=$(cargo rustc -q --color never -p nowplaying-ffi --crate-type staticlib -- --print native-static-libs 2>&1 | sed -n 's/.*native-static-libs: //p')
           cc -Wall -Wextra -Werror -std=c99 -I nowplaying-ffi/include nowplaying-ffi/examples/status.c -L target/debug -lnowplaying -o target/status
           cc -Wall -Wextra -Werror -std=c99 -I nowplaying-ffi/include nowplaying-ffi/examples/status.c target/debug/libnowplaying.a $libs -o target/status-static
           c++ -Wall -Werror -fsyntax-only -x c++ -I nowplaying-ffi/include nowplaying-ffi/examples/status.c
