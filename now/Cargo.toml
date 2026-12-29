@@ -65,3 +65,9 @@ pkg-url = "{ repo }/releases/download/v{ version }/nowplaying_{ version }_window
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-url = "{ repo }/releases/download/v{ version }/nowplaying_{ version }_windows_amd64.zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/nowplaying_{ version }_windows_arm64.zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-gnullvm]
+pkg-url = "{ repo }/releases/download/v{ version }/nowplaying_{ version }_windows_arm64.zip"

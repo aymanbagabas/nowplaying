@@ -45,6 +45,8 @@ builds:
       - x86_64-unknown-linux-musl
       - aarch64-unknown-linux-musl
       - x86_64-pc-windows-gnu
+      # Rust has no aarch64 mingw target, so Windows arm64 uses gnullvm.
+      - aarch64-pc-windows-gnullvm
     flags:
       - --release
       - --locked
