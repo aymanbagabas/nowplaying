@@ -66,6 +66,10 @@ impl Client {
     /// Returns the current player. Windows and macOS select it. MPRIS has no
     /// current player, so the library selects the first player that plays,
     /// else the first one that is paused, else the first one, in id order.
+    ///
+    /// Windows gives a session no identity. When two sessions of one app
+    /// look the same, the current player can get the identifier of the
+    /// other session. Read [`Player::id`].
     pub fn current(&self) -> Result<Option<Player>> {
         Ok(self.inner.current()?.map(|inner| Player { inner }))
     }
@@ -188,6 +192,11 @@ impl Player {
     /// On macOS, an app that plays through a helper process gets the
     /// identifier of the app. A process without a bundle gets its process
     /// name, and its reads return [`Error::Platform`].
+    ///
+    /// On Windows, GSMTC gives a session no identity. When two sessions of
+    /// one app look the same, their identifiers can be swapped, so
+    /// [`Client::is_current`] and [`Client::find`] can select the other
+    /// session.
     pub fn id(&self) -> &str {
         self.inner.id()
     }
