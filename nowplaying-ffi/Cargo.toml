@@ -1,0 +1,26 @@
+[package]
+name = "nowplaying-ffi"
+# The C ABI has its own version, which is not the version of the workspace.
+# Keep NOWPLAYING_VERSION_* in src/lib.rs equal to it.
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A C ABI for nowplaying-rs"
+publish = false
+
+# C programs link `libnowplaying`. The dependency below has the same lib
+# name, so it is renamed to `nowplaying_rs`.
+[lib]
+name = "nowplaying"
+crate-type = ["cdylib", "staticlib"]
+# rustdoc would write to target/doc/nowplaying, which is the directory of the
+# nowplaying-rs docs. The C API docs are in include/nowplaying.h.
+doc = false
+
+[dependencies]
+nowplaying_rs = { package = "nowplaying-rs", path = "../nowplaying" }
+
+[dev-dependencies]
+cbindgen = { version = "0.29", default-features = false }

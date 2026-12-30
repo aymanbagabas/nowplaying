@@ -4,12 +4,13 @@ Instructions for coding agents that work on this repository.
 
 ## Project
 
-A Rust workspace with two packages:
+A Rust workspace with three packages:
 
 | Directory | Package | What it is |
 |---|---|---|
 | `nowplaying/` | `nowplaying-rs` (lib name `nowplaying`) | The library that reads and controls media players. |
 | `now/` | `nowplaying-cli` (binary `now`) | The CLI. |
+| `nowplaying-ffi/` | `nowplaying-ffi` (lib name `nowplaying`) | The C API: `libnowplaying` and `include/nowplaying.h`. |
 
 The library has one backend for each platform, chosen at compile time:
 
@@ -40,6 +41,21 @@ When that pull request merges, point the submodule back at
 `ungive/mediaremote-adapter` in `.gitmodules`. After the URL changes, run
 `git submodule sync` in each clone.
 
+`nowplaying-ffi` has its own version, which is the version of the C API, and
+it is not published (`publish = false`). Its dependency on `nowplaying-rs` is
+renamed to `nowplaying_rs`, because both libs are named `nowplaying`. For the
+same reason, its lib has `doc = false`: rustdoc would write to the directory
+of the `nowplaying-rs` docs. cbindgen makes `include/nowplaying.h` from the
+crate, with `nowplaying-ffi/cbindgen.toml`. The test `header_is_up_to_date`
+fails when the committed header is old. After you change the C API, run:
+
+```sh
+NOWPLAYING_UPDATE_HEADER=1 cargo test -p nowplaying-ffi header
+```
+
+When you change the version of `nowplaying-ffi`, also change
+`NOWPLAYING_VERSION_*` in `nowplaying-ffi/src/lib.rs`. A test checks them.
+
 ## Build and test
 
 ```sh
@@ -58,6 +74,8 @@ cargo clippy -p nowplaying-rs --all-targets --target x86_64-pc-windows-gnu -- -D
 cargo clippy -p nowplaying-cli --all-targets --target x86_64-pc-windows-gnu -- -D warnings
 cargo clippy -p nowplaying-rs --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
 cargo clippy -p nowplaying-cli --all-targets --no-default-features --target x86_64-unknown-linux-gnu -- -D warnings
+cargo clippy -p nowplaying-ffi --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+cargo clippy -p nowplaying-ffi --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
 cargo check -p nowplaying-rs --all-targets --target x86_64-unknown-freebsd
 cargo clippy -p nowplaying-rs --all-targets --target x86_64-unknown-illumos -- -D warnings
 ```
@@ -69,9 +87,9 @@ cargo clippy -p nowplaying-rs --all-targets --target x86_64-unknown-illumos -- -
 - The minimum Rust version is 1.89 (`rust-version` in `Cargo.toml`), because
   `zbus` needs it. Check with `cargo +1.89 check --workspace --all-targets`.
 - CI (`.github/workflows/ci.yml`) runs fmt, clippy, and the tests on Linux,
-  macOS, and Windows, checks FreeBSD and NetBSD, and builds the docs of
-  `nowplaying-rs`. Run the MSRV, illumos, and other cross-target checks
-  yourself.
+  macOS, and Windows, and builds `nowplaying-ffi/examples/status.c` there. It
+  checks FreeBSD and NetBSD, and builds the docs of `nowplaying-rs`. Run the
+  MSRV, illumos, and other cross-target checks yourself.
 
 ## Live tests
 
@@ -80,7 +98,8 @@ The commands of `now` and `Player` control real media players.
 - Never send a playback command (`play`, `pause`, `toggle`, `stop`, `next`,
   `prev`, `seek`, `shuffle`, `repeat`) to a player that a person uses.
   Without `-p`, `now` sends the command to the current player, which can be
-  the user's browser or music app.
+  the user's browser or music app. The same rule applies to the command
+  functions of the C API, such as `nowplaying_player_play`.
 - Start a test player first, and always address it with `-p <id>`. On Linux,
   a small Python or `zbus` program that owns an `org.mpris.MediaPlayer2.*`
   name works. On macOS, a small app that sets `MPNowPlayingInfoCenter` and

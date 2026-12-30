@@ -338,6 +338,20 @@ cargo run -p nowplaying-rs --example shuffle_repeat -- on list
 
 The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
 
+### C and other languages
+
+The library has a C API too, in [`nowplaying-ffi`](nowplaying-ffi). Build it
+from source and you get `libnowplaying`, shared and static, and a header,
+`nowplaying.h`. Use it from C, C++, Go, Python, Swift, or anything else that
+can call C:
+
+```sh
+cargo build --release -p nowplaying-ffi
+```
+
+See [nowplaying-ffi/README.md](nowplaying-ffi/README.md) to link it and run
+the example.
+
 ## How it works on each system
 
 <details>
