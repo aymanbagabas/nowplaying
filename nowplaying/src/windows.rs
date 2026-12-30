@@ -409,9 +409,10 @@ impl Player {
     }
 
     /// WinRT gives a new object for each call and no session id, so only
-    /// the ids can be compared.
+    /// the ids and apps can be compared. The app keeps the second session
+    /// of `A` apart from the first session of an app named `A#2`.
     pub fn same(&self, other: &Self) -> bool {
-        self.id == other.id
+        self.id == other.id && self.app == other.app
     }
 
     pub fn status(&self) -> Result<Status> {
