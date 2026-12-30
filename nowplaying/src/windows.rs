@@ -60,12 +60,13 @@ impl Client {
     }
 
     /// WinRT gives no session id, so the current session is found among
-    /// the sessions, which give the ids.
+    /// the sessions, which give the ids. The sessions are read first, so the
+    /// current session cannot close before they are read.
     pub fn current(&self) -> Result<Option<Player>> {
+        let mut players = sessions(&self.manager)?;
         let Some(current) = optional(self.manager.GetCurrentSession())? else {
             return Ok(None);
         };
-        let mut players = sessions(&self.manager)?;
         Ok(locate(&current, &players)?.map(|i| players.swap_remove(i)))
     }
 
