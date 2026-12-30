@@ -66,6 +66,20 @@ impl Client {
         }
     }
 
+    /// WinRT gives no session identity, so an app with several sessions
+    /// needs all of them to tell which one is current.
+    pub fn is_current(&self, player: &Player) -> Result<bool> {
+        let Some(current) = optional(self.manager.GetCurrentSession())? else {
+            return Ok(false);
+        };
+        if current.SourceAppUserModelId()?.to_string_lossy() != player.app {
+            return Ok(false);
+        }
+        let players = self.players()?;
+        let index = locate(&current, &players)?;
+        Ok(index.is_some() && locate(&player.session, &players)? == index)
+    }
+
     /// The sessions get keys from a counter, because WinRT gives no id.
     pub fn watch(&self, sink: Sink<u64>) -> Result<Watch> {
         let (tx, rx) = mpsc::channel();

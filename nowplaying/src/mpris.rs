@@ -59,6 +59,11 @@ impl Client {
         Ok(current(players))
     }
 
+    pub fn is_current(&self, player: &Player) -> Result<bool> {
+        let players = players(&self.conn)?;
+        Ok(current(&players).is_some_and(|i| players[i].bus_name == player.bus_name))
+    }
+
     /// The sessions are the bus names of the players.
     pub fn watch(&self, sink: Sink<String>) -> Result<Watch> {
         // The signals come on a connection of their own. When the watch

@@ -78,7 +78,7 @@ impl Client {
     /// Tells whether `player` is the current player now, with the same rules
     /// as [`Client::current`].
     pub fn is_current(&self, player: &Player) -> Result<bool> {
-        Ok(self.current()?.is_some_and(|c| c.id() == player.id()))
+        self.inner.is_current(&player.inner)
     }
 
     /// Finds a player by its identifier.

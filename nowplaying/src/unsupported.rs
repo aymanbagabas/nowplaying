@@ -18,6 +18,10 @@ impl Client {
         Err(Error::UnsupportedPlatform)
     }
 
+    pub fn is_current(&self, _: &Player) -> Result<bool> {
+        Err(Error::UnsupportedPlatform)
+    }
+
     pub fn watch(&self, _: Sink<()>) -> Result<Watch> {
         Err(Error::UnsupportedPlatform)
     }

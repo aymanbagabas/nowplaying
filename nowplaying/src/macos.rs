@@ -79,6 +79,11 @@ impl Client {
         Ok(players.iter().position(|player| Some(player.pid) == pid))
     }
 
+    pub fn is_current(&self, player: &Player) -> Result<bool> {
+        let pid = self.adapter.get(None, false)?.pop().map(|info| info.pid);
+        Ok(pid == Some(player.pid))
+    }
+
     /// The sessions are the processes of the now playing apps.
     pub fn watch(&self, sink: Sink<i64>) -> Result<Watch> {
         self.adapter.repair()?;
