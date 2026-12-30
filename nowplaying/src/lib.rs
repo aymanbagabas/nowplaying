@@ -72,17 +72,11 @@ impl Client {
     }
 
     /// Tells whether `player` is the current player now, with the same rules
-    /// as [`Client::current`].
-    ///
-    /// The check compares the process on macOS and the bus name on MPRIS.
-    /// Windows gives a session no identity, so there it compares
-    /// identifiers. When an earlier session of the same app closes, the
-    /// identifiers of the later ones change, and the answer for an old
-    /// `Player` can be wrong.
+    /// as [`Client::current`]. It compares the players with `==`, so read
+    /// the [`PartialEq`] implementation of [`Player`] for the limits on
+    /// Windows.
     pub fn is_current(&self, player: &Player) -> Result<bool> {
-        Ok(self
-            .current()?
-            .is_some_and(|current| current.inner.same(&player.inner)))
+        Ok(self.current()?.as_ref() == Some(player))
     }
 
     /// Finds a player by its identifier.
@@ -161,6 +155,21 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 /// [`Error::Platform`].
 pub struct Player {
     inner: platform::Player,
+}
+
+/// Two players are equal when they are the same native player: the same
+/// process on macOS and the same bus name on MPRIS. The players can come
+/// from different calls, such as [`Client::players`] and
+/// [`Client::current`].
+///
+/// Windows gives a session no identity, so there two players are equal
+/// when their identifiers and apps are equal. When an earlier session of
+/// the same app closes, the identifiers of the later ones change, and an
+/// old `Player` can be equal to a different session.
+impl PartialEq for Player {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner.same(&other.inner)
+    }
 }
 
 impl Player {
