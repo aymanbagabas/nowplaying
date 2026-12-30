@@ -258,10 +258,6 @@ impl Player {
         &self.app
     }
 
-    pub fn is_current(&self) -> Result<bool> {
-        Ok(self.adapter.now_playing()? == Some(self.pid))
-    }
-
     pub fn status(&self) -> Result<Status> {
         let (info, current) = self.read()?;
         Ok(info.player_status(current, now_micros()))

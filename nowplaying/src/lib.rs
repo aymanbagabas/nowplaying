@@ -185,12 +185,6 @@ impl Player {
         self.inner.app()
     }
 
-    /// Tells whether this player is the current one now, with the same rules
-    /// as [`Client::current`].
-    pub fn is_current(&self) -> Result<bool> {
-        self.inner.is_current()
-    }
-
     /// Reads the current state of the player.
     pub fn status(&self) -> Result<Status> {
         self.inner.status()
