@@ -177,7 +177,7 @@ fn stream(
                 ));
             }
         };
-        if !line.trim().is_empty() && on_line(&mut sink, &line, now_micros(), &mut id).is_err() {
+        if !line.trim().is_empty() && on_line(&mut sink, &line, now_micros, &mut id).is_err() {
             return;
         }
     }
@@ -188,11 +188,11 @@ fn stream(
 }
 
 /// Handles one line of the stream. A new process is a new player, even for
-/// the same app.
+/// the same app. `now` gives the time after `id`, which can block.
 fn on_line(
     sink: &mut Sink<i64>,
     line: &str,
-    now: i64,
+    now: impl FnOnce() -> i64,
     id: &mut impl FnMut(&Info) -> String,
 ) -> Result<(), Closed> {
     let info = match parse_stream(line) {
@@ -210,7 +210,7 @@ fn on_line(
         if !sink.contains(&info.pid) {
             sink.add(info.pid, &id(&info));
         }
-        sink.update(&info.pid, Ok(info.status(now)))?;
+        sink.update(&info.pid, Ok(info.status(now())))?;
     }
     sink.current(pid.as_ref())
 }
@@ -1066,7 +1066,7 @@ mod tests {
             r#"{"type":"data","diff":false,"payload":{}}"#.into(),
             "not json".into(),
         ] {
-            on_line(&mut sink, &line, now, &mut |info: &Info| info.app()).unwrap();
+            on_line(&mut sink, &line, || now, &mut |info: &Info| info.app()).unwrap();
         }
         assert_eq!(
             events(&rx),
@@ -1094,8 +1094,8 @@ mod tests {
         };
         let line = r#"{"type":"data","diff":false,"payload":{"processIdentifier":8,
             "bundleIdentifier":"com.example.player","title":"A","playing":true}}"#;
-        on_line(&mut sink, line, 0, &mut id).unwrap();
-        on_line(&mut sink, line, 0, &mut id).unwrap();
+        on_line(&mut sink, line, || 0, &mut id).unwrap();
+        on_line(&mut sink, line, || 0, &mut id).unwrap();
         assert_eq!(calls, 1);
         assert_eq!(
             events(&rx),
@@ -1107,13 +1107,35 @@ mod tests {
     }
 
     #[test]
+    fn stream_reads_the_time_after_the_id_of_a_new_process() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut sink = Sink::new(tx);
+        let clock = std::cell::Cell::new(1_000 * SECOND);
+        let line = r#"{"type":"data","diff":false,"payload":{"processIdentifier":8,
+            "playbackRate":1,"timestampEpochMicros":1000000000,
+            "elapsedTimeMicros":5000000,"playing":true}}"#;
+        let mut id = |info: &Info| {
+            clock.set(clock.get() + 3 * SECOND);
+            info.app()
+        };
+        on_line(&mut sink, line, || clock.get(), &mut id).unwrap();
+        let position = rx.try_iter().find_map(|message| match message {
+            crate::watch::Message::Event(Ok(crate::Event::Changed { status, .. })) => {
+                status.position
+            }
+            _ => None,
+        });
+        assert_eq!(position, Some(Duration::from_secs(8)));
+    }
+
+    #[test]
     fn stream_with_no_app_gives_no_current_player() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut sink = Sink::new(tx);
         on_line(
             &mut sink,
             r#"{"type":"data","diff":false,"payload":{}}"#,
-            0,
+            || 0,
             &mut |info: &Info| info.app(),
         )
         .unwrap();
