@@ -78,9 +78,9 @@ cargo clippy -p nowplaying-rs --all-targets --target x86_64-unknown-illumos -- -
 The commands of `now` and `Player` control real media players.
 
 - Never send a playback command (`play`, `pause`, `toggle`, `stop`, `next`,
-  `prev`, `seek`) to a player that a person uses. Without `-p`, `now` sends
-  the command to the current player, which can be the user's browser or
-  music app.
+  `prev`, `seek`, `shuffle`, `repeat`) to a player that a person uses.
+  Without `-p`, `now` sends the command to the current player, which can be
+  the user's browser or music app.
 - Start a test player first, and always address it with `-p <id>`. On Linux,
   a small Python or `zbus` program that owns an `org.mpris.MediaPlayer2.*`
   name works. On macOS, a small app that sets `MPNowPlayingInfoCenter` and

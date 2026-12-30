@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crate::watch::Sink;
-use crate::{Artwork, Command, Error, Result, Status};
+use crate::{Artwork, Command, Error, Repeat, Result, Status};
 
 pub(crate) struct Client;
 
@@ -54,6 +54,14 @@ impl Player {
     }
 
     pub fn set_position(&self, _: Duration) -> Result<()> {
+        Err(Error::UnsupportedPlatform)
+    }
+
+    pub fn set_shuffle(&self, _: bool) -> Result<()> {
+        Err(Error::UnsupportedPlatform)
+    }
+
+    pub fn set_repeat(&self, _: Repeat) -> Result<()> {
         Err(Error::UnsupportedPlatform)
     }
 }

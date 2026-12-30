@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf, Prefix};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Parser, Subcommand};
-use nowplaying::{Artwork, Client, Event, Player, Status};
+use clap::{Parser, Subcommand, ValueEnum};
+use nowplaying::{Artwork, Client, Event, Player, Repeat, Status};
 use serde::Serialize;
 
 #[cfg(all(feature = "http", mpris))]
@@ -58,6 +58,16 @@ enum Cmd {
         #[arg(allow_hyphen_values = true)]
         position: Seek,
     },
+    /// Turn shuffle on or off. Without a mode, it toggles shuffle.
+    Shuffle {
+        #[arg(value_enum, default_value_t = ShuffleMode::Toggle)]
+        mode: ShuffleMode,
+    },
+    /// Set what the player plays again at the end.
+    Repeat {
+        #[arg(value_enum)]
+        mode: RepeatMode,
+    },
     /// Write the artwork image of the track to a file or a pipe.
     ///
     /// On a terminal, it prints the address of artwork that it cannot read,
@@ -78,6 +88,28 @@ enum Cmd {
         #[arg(long, conflicts_with = "output")]
         info: bool,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ShuffleMode {
+    /// Play the tracks in random order.
+    On,
+    /// Play the tracks in order.
+    Off,
+    /// Turn shuffle off when it is on, else on.
+    Toggle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum RepeatMode {
+    /// Do not repeat.
+    Off,
+    /// Play the current track again.
+    Track,
+    /// Play the list, album, or queue again.
+    List,
+    /// Go to the next mode: off, then list, then track, then off.
+    Cycle,
 }
 
 /// Prints a line to stdout. Unlike `println!`, it returns an error, rather
@@ -152,10 +184,44 @@ fn run(cli: Cli) -> Result<()> {
             };
             player.set_position(target)?;
         }
+        Cmd::Shuffle { mode } => {
+            let on = match mode {
+                ShuffleMode::On => true,
+                ShuffleMode::Off => false,
+                ShuffleMode::Toggle => !player
+                    .status()?
+                    .shuffle
+                    .ok_or("the player does not report whether it shuffles")?,
+            };
+            player.set_shuffle(on)?;
+        }
+        Cmd::Repeat { mode } => {
+            let mode = match mode {
+                RepeatMode::Off => Repeat::Off,
+                RepeatMode::Track => Repeat::Track,
+                RepeatMode::List => Repeat::List,
+                RepeatMode::Cycle => cycle(
+                    player
+                        .status()?
+                        .repeat
+                        .ok_or("the player does not report its repeat mode")?,
+                ),
+            };
+            player.set_repeat(mode)?;
+        }
         Cmd::Artwork { info: true, .. } => artwork_info(&player, cli.json)?,
         Cmd::Artwork { output, .. } => artwork(&player, output.as_deref())?,
     }
     Ok(())
+}
+
+/// The repeat mode after `mode` for `now repeat cycle`.
+fn cycle(mode: Repeat) -> Repeat {
+    match mode {
+        Repeat::Off => Repeat::List,
+        Repeat::List => Repeat::Track,
+        Repeat::Track => Repeat::Off,
+    }
 }
 
 fn artwork(player: &Player, output: Option<&Path>) -> Result<()> {
@@ -662,6 +728,8 @@ struct JsonCapabilities {
     next: bool,
     previous: bool,
     seek: bool,
+    shuffle: bool,
+    repeat: bool,
 }
 
 impl<'a> JsonStatus<'a> {
@@ -701,6 +769,8 @@ impl<'a> JsonStatus<'a> {
                 next: caps.next,
                 previous: caps.previous,
                 seek: caps.seek,
+                shuffle: caps.shuffle,
+                repeat: caps.repeat,
             },
         }
     }
@@ -846,6 +916,13 @@ mod tests {
         // An ambiguous query selects nothing.
         assert!(!matches(&live, "chrome", "chr"));
         assert!(!matches(&live, "vlc", "spotify"));
+    }
+
+    #[test]
+    fn repeat_cycles_through_every_mode() {
+        assert_eq!(cycle(Repeat::Off), Repeat::List);
+        assert_eq!(cycle(Repeat::List), Repeat::Track);
+        assert_eq!(cycle(Repeat::Track), Repeat::Off);
     }
 
     #[test]

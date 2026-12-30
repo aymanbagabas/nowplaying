@@ -145,6 +145,8 @@ now list               # every player; * marks the current one
 now play               # also: pause, toggle, stop, next, prev
 now seek 1:30          # jump to 1:30
 now seek +10           # 10 seconds forward (-10 goes back)
+now shuffle on         # also: off, or toggle (the default)
+now repeat list        # also: off, track, or cycle
 now -p spotify next    # talk to a specific player
 ```
 
@@ -153,6 +155,10 @@ player that your system shows in its media controls. Linux and BSD have no
 current player, so `now` selects one (see
 [How it works on each system](#how-it-works-on-each-system)). `-p` takes a full id from `now list`, or any part of
 one that matches only one player, so `-p spot` is enough for Spotify.
+
+`now repeat cycle` goes to the next repeat mode: `off`, then `list`, then
+`track`, then `off` again. `now shuffle toggle` and `now repeat cycle` need a
+player that reports its current mode.
 
 ### Scripts and JSON
 
@@ -185,7 +191,8 @@ A few things to know about the fields:
   they are paused; `now` shows that as `null`.
 - Anything the player doesn't report is `null`, and `genres` and `composers`
   are empty lists.
-- `capabilities` tells you which commands the player accepts right now.
+- `capabilities` tells you which commands the player accepts right now,
+  including `shuffle` and `repeat`.
 
 ### Watch for changes
 
@@ -283,6 +290,20 @@ if let Some(player) = client.current()? {
 }
 ```
 
+`Player::set_shuffle` and `Player::set_repeat` change the modes, and
+`status.capabilities` tells you whether the player accepts them:
+
+```rust
+use nowplaying::Repeat;
+
+if status.capabilities.shuffle {
+    player.set_shuffle(true)?;
+}
+if status.capabilities.repeat {
+    player.set_repeat(Repeat::List)?;
+}
+```
+
 `Client::watch` gives you the same events as `now watch`, as an iterator:
 
 ```rust
@@ -312,6 +333,7 @@ There are runnable examples in [`nowplaying/examples`](nowplaying/examples):
 cargo run -p nowplaying-rs --example status
 cargo run -p nowplaying-rs --example watch
 cargo run -p nowplaying-rs --example artwork -- cover.jpg
+cargo run -p nowplaying-rs --example shuffle_repeat -- on list
 ```
 
 The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
@@ -367,6 +389,8 @@ The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
   `paused`.
 - Commands that the app doesn't support or has turned off return
   `Error::Rejected`.
+- Shuffle on means track shuffle. An app that shuffles albums also shows as
+  shuffle on.
 
 </details>
 
@@ -381,6 +405,8 @@ The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
   when it sends a signal.
 - The library checks a player's `Can*` properties before each command and
   returns `Error::Rejected` instead of letting the player ignore it.
+- Shuffle and repeat set the `Shuffle` and `LoopStatus` properties. Both are
+  optional in MPRIS, so a player that doesn't report one can't set it.
 - Seeking uses `SetPosition`, or a relative `Seek` when the player reports no
   track id. A seek past the end of the track is rejected, because players
   handle it in different ways.
