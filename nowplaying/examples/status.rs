@@ -8,15 +8,14 @@ use nowplaying::{Artwork, Client};
 fn main() -> nowplaying::Result<()> {
     let client = Client::new()?;
 
-    let current = client.current()?;
     for player in client.players()? {
         let status = player.status()?;
-        let is_current = current.as_ref().is_some_and(|c| c.id() == player.id());
-        let mark = if is_current { '*' } else { ' ' };
+        let current = client.is_current(&player)?;
+        let mark = if current { '*' } else { ' ' };
         println!("{mark} {} [{}]", player.id(), status.playback);
     }
 
-    let Some(player) = current else {
+    let Some(player) = client.current()? else {
         println!("no media player is active");
         return Ok(());
     };

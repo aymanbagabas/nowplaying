@@ -75,6 +75,12 @@ impl Client {
         Ok(current.and_then(|i| wrap(sessions).nth(i)))
     }
 
+    /// Tells whether `player` is the current player now, with the same rules
+    /// as [`Client::current`].
+    pub fn is_current(&self, player: &Player) -> Result<bool> {
+        Ok(self.current()?.is_some_and(|c| c.id() == player.id()))
+    }
+
     /// Finds a player by its identifier.
     ///
     /// An exact match (ignoring case) wins. Otherwise the query must match
