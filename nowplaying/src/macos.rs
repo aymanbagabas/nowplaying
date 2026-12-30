@@ -274,10 +274,13 @@ impl Player {
     /// Only the now playing app accepts commands, so the other players have
     /// no capabilities. When the read of the now playing app fails, the
     /// player counts as another player, so that a slow app does not stop the
-    /// read of this one.
+    /// read of this one. The position is estimated after the check, so a
+    /// slow check does not make it old.
     pub fn status(&self) -> Result<Status> {
-        let mut status = self.read(false)?.status(now_micros());
-        if !self.is_now_playing().unwrap_or(false) {
+        let info = self.read(false)?;
+        let current = self.is_now_playing().unwrap_or(false);
+        let mut status = info.status(now_micros());
+        if !current {
             status.capabilities = Capabilities::default();
         }
         Ok(status)
