@@ -485,6 +485,8 @@ impl Player {
                 next: controls.IsNextEnabled()?,
                 previous: controls.IsPreviousEnabled()?,
                 seek: controls.IsPlaybackPositionEnabled()?,
+                shuffle: controls.IsShuffleEnabled()?,
+                repeat: controls.IsRepeatEnabled()?,
             },
             shuffle,
             repeat,
@@ -537,6 +539,18 @@ impl Player {
             .TryChangePlaybackPositionAsync(start.saturating_add(ticks))?;
         accepted(op.join()?, "seek")
     }
+
+    pub fn set_shuffle(&self, on: bool) -> Result<()> {
+        let op = self.session.TryChangeShuffleActiveAsync(on)?;
+        accepted(op.join()?, "shuffle")
+    }
+
+    pub fn set_repeat(&self, mode: Repeat) -> Result<()> {
+        let op = self
+            .session
+            .TryChangeAutoRepeatModeAsync(win_repeat(mode))?;
+        accepted(op.join()?, "repeat")
+    }
 }
 
 fn accepted(ok: bool, command: &'static str) -> Result<()> {
@@ -553,6 +567,14 @@ fn repeat(mode: WinRepeat) -> Option<Repeat> {
         WinRepeat::Track => Some(Repeat::Track),
         WinRepeat::List => Some(Repeat::List),
         _ => None,
+    }
+}
+
+fn win_repeat(mode: Repeat) -> WinRepeat {
+    match mode {
+        Repeat::Off => WinRepeat::None,
+        Repeat::Track => WinRepeat::Track,
+        Repeat::List => WinRepeat::List,
     }
 }
 
@@ -674,5 +696,12 @@ mod tests {
         };
         assert_eq!(empty.position(true, 1.0, SECOND), None);
         assert_eq!(empty.duration(), None);
+    }
+
+    #[test]
+    fn repeat_modes_read_back_as_set() {
+        for mode in [Repeat::Off, Repeat::Track, Repeat::List] {
+            assert_eq!(repeat(win_repeat(mode)), Some(mode));
+        }
     }
 }

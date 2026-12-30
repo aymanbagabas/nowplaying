@@ -338,6 +338,8 @@ impl Player {
             next: control && flag(&props, "CanGoNext"),
             previous: control && flag(&props, "CanGoPrevious"),
             seek: control && flag(&props, "CanSeek"),
+            shuffle: settable(&props, "Shuffle"),
+            repeat: settable(&props, "LoopStatus"),
         };
         let metadata = props
             .remove("Metadata")
@@ -420,6 +422,30 @@ impl Player {
         }
     }
 
+    pub fn set_shuffle(&self, on: bool) -> Result<()> {
+        self.set("Shuffle", Variant::from(on), "shuffle")
+    }
+
+    pub fn set_repeat(&self, mode: Repeat) -> Result<()> {
+        self.set("LoopStatus", Variant::from(loop_status(mode)), "repeat")
+    }
+
+    /// Sets a property of the player. `command` is the name that
+    /// `Error::Rejected` reports.
+    fn set(&self, property: &str, value: Variant<'_>, command: &'static str) -> Result<()> {
+        if !settable(&self.properties()?, property) {
+            return Err(Error::Rejected(command));
+        }
+        zbus::block_on(self.conn.call_method(
+            Some(self.bus_name.as_str()),
+            PATH,
+            Some(PROPERTIES),
+            "Set",
+            &(PLAYER, property, value),
+        ))?;
+        Ok(())
+    }
+
     pub fn artwork(&self) -> Result<Option<Artwork>> {
         match parse_metadata(self.property("Metadata")?).art {
             Some(url) => load(&url),
@@ -489,6 +515,24 @@ fn toggle(playback: PlaybackStatus) -> (&'static str, &'static str) {
     match playback {
         PlaybackStatus::Playing => ("Pause", "CanPause"),
         _ => ("Play", "CanPlay"),
+    }
+}
+
+/// Shuffle and LoopStatus are optional in the specification, so a player
+/// that does not give one cannot set it.
+fn settable(props: &HashMap<String, OwnedVariant>, property: &str) -> bool {
+    props.contains_key(property)
+        && props
+            .get("CanControl")
+            .and_then(|v| bool::try_from(&**v).ok())
+            == Some(true)
+}
+
+fn loop_status(mode: Repeat) -> &'static str {
+    match mode {
+        Repeat::Off => "None",
+        Repeat::Track => "Track",
+        Repeat::List => "Playlist",
     }
 }
 
@@ -903,6 +947,25 @@ mod tests {
         assert_eq!(parse_loop("Track"), Some(Repeat::Track));
         assert_eq!(parse_loop("Playlist"), Some(Repeat::List));
         assert_eq!(parse_loop("playlist"), None);
+        for mode in [Repeat::Off, Repeat::Track, Repeat::List] {
+            assert_eq!(parse_loop(loop_status(mode)), Some(mode));
+        }
+    }
+
+    #[test]
+    fn only_a_controllable_player_with_the_property_can_set_it() {
+        let props = |control: bool| {
+            HashMap::from([
+                ("CanControl".to_owned(), Variant::from(control)),
+                ("Shuffle".to_owned(), Variant::from(false)),
+            ])
+            .into_iter()
+            .map(|(k, v)| (k, OwnedVariant::try_from(v).unwrap()))
+            .collect::<HashMap<_, _>>()
+        };
+        assert!(settable(&props(true), "Shuffle"));
+        assert!(!settable(&props(true), "LoopStatus"));
+        assert!(!settable(&props(false), "Shuffle"));
     }
 
     #[test]

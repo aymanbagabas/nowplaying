@@ -1,6 +1,6 @@
 //! Read and control the media players that the operating system knows about.
 //!
-//! On macOS, the library sees and controls only the now playing app.
+//! On macOS, the library controls only the now playing app.
 //!
 //! The library reads only the native API of each operating system. It does
 //! no network I/O, so it gives artwork at a web address as [`Artwork::Url`].
@@ -57,8 +57,7 @@ impl Client {
         })
     }
 
-    /// Returns all players that the operating system reports. On macOS, this
-    /// is at most one player: the now playing app.
+    /// Returns all players that the operating system reports.
     pub fn players(&self) -> Result<Vec<Player>> {
         let players = self.inner.players()?;
         Ok(players.into_iter().map(|inner| Player { inner }).collect())
@@ -105,6 +104,12 @@ impl Client {
     /// # Ok::<(), nowplaying::Error>(())
     /// ```
     ///
+    /// On macOS, the listener reports only the now playing app. The handoff
+    /// to the next app is best effort. When that app quits, the listener
+    /// reports the next one, but it can miss the exit of a process without
+    /// a bundle. When another app takes over, it can report nothing.
+    /// [`Client::current`] always gives the now playing app.
+    ///
     /// The listener runs on its own thread. On macOS, it also runs two
     /// `/usr/bin/perl` processes: the adapter and a guard that stops the
     /// adapter if this process dies. Both stop when the `Watch` is dropped.
@@ -118,7 +123,7 @@ impl Client {
 /// Makes the ids of a backend whose sessions have no id of their own. One
 /// app can have several sessions, so later sessions of an app get a `#2`,
 /// `#3`, ... suffix.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(mpris, allow(dead_code))]
 pub(crate) fn unique_ids<'a>(apps: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut seen: Vec<&str> = Vec::new();
     apps.map(|app| {
@@ -151,12 +156,14 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
     }
 }
 
-/// One media player, or one media session of an app.
+/// One media player, or one media session of an app. On macOS, a player is
+/// one process of an app.
 ///
-/// On macOS, a player works only while its process is the now playing app.
-/// When another app or no app is the now playing app, or when the app
-/// starts again, the calls that read or control the player return
-/// [`Error::Platform`].
+/// After a player goes away, a call to it can return [`Error::Platform`].
+///
+/// On macOS, only the now playing app accepts commands: the commands of
+/// another player return [`Error::Rejected`], and its
+/// [`Status::capabilities`] are all `false`.
 pub struct Player {
     inner: platform::Player,
 }
@@ -177,12 +184,20 @@ impl PartialEq for Player {
 }
 
 impl Player {
-    /// A unique identifier, for example `Spotify.exe` or `chrome.exe#2` on
-    /// Windows, the MPRIS bus name without its prefix, such as `vlc`, or the
-    /// bundle identifier of the app on macOS, such as `com.spotify.client`.
+    /// A unique identifier, for example `Spotify.exe` on Windows, the MPRIS
+    /// bus name without its prefix, such as `vlc`, or the bundle identifier
+    /// of the app on macOS, such as `com.spotify.client`. When an app has
+    /// several players, the later ones get a `#2`, `#3`, ... suffix, such as
+    /// `chrome.exe#2` or `com.apple.Safari#2`.
+    ///
+    /// The suffixes come from the players that exist at the time of the
+    /// call. When an earlier player of the same app goes away, a later call
+    /// gives its identifier to the next player. Use an identifier only for
+    /// a short time, and keep the `Player` to use the same player again.
+    ///
     /// On macOS, an app that plays through a helper process gets the
-    /// identifier of the app, and a process without a bundle gets its
-    /// process name.
+    /// identifier of the app. A process without a bundle gets its process
+    /// name, and its reads return [`Error::Platform`].
     ///
     /// On Windows, GSMTC gives a session no identity. When two sessions of
     /// one app look the same, their identifiers can be swapped, so
@@ -250,6 +265,23 @@ impl Player {
     /// Moves playback to an absolute position from the start of the track.
     pub fn set_position(&self, position: Duration) -> Result<()> {
         self.inner.set_position(position)
+    }
+
+    /// Turns shuffle on or off. It returns [`Error::Rejected`] when the
+    /// player does not accept it. [`Capabilities::shuffle`] tells whether
+    /// the player accepts it now.
+    ///
+    /// On macOS, `true` shuffles the tracks. An app that shuffles albums
+    /// also reads as shuffle on.
+    pub fn set_shuffle(&self, on: bool) -> Result<()> {
+        self.inner.set_shuffle(on)
+    }
+
+    /// Sets what the player plays again at the end. It returns
+    /// [`Error::Rejected`] when the player does not accept it.
+    /// [`Capabilities::repeat`] tells whether the player accepts it now.
+    pub fn set_repeat(&self, mode: Repeat) -> Result<()> {
+        self.inner.set_repeat(mode)
     }
 }
 
@@ -461,6 +493,10 @@ pub struct Capabilities {
     pub next: bool,
     pub previous: bool,
     pub seek: bool,
+    /// Whether [`Player::set_shuffle`] works.
+    pub shuffle: bool,
+    /// Whether [`Player::set_repeat`] works.
+    pub repeat: bool,
 }
 
 /// The result type of the library.

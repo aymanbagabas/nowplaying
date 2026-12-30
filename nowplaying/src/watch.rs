@@ -47,12 +47,18 @@ pub enum Event {
 /// It is an iterator of events. The first events give the state at the
 /// start: one [`Event::Changed`] for each player, then one
 /// [`Event::Current`]. After that, an event comes only when something
-/// changes.
+/// changes. On macOS, the events tell only about the now playing app, so
+/// the start gives at most one [`Event::Changed`]; see
+/// [`Client::watch`](crate::Client::watch).
 ///
 /// An identifier stays the same for the life of the `Watch`, even when
 /// other players of the same app go away. A player that appears later gets
 /// the first free identifier, so it can differ from the identifier that
-/// [`Client::players`](crate::Client::players) gives to it.
+/// [`Client::players`](crate::Client::players) gives to it. On macOS, a new
+/// player gets the identifier that `Client::players` gives, so it can be
+/// `app#2` when the watch has no player `app`. When that lookup fails or
+/// does not find the process, the player gets the app identifier without a
+/// suffix.
 ///
 /// An error with one player, such as a failed read, comes as one `Err`, and
 /// the events go on. When the listener stops, for example because the
