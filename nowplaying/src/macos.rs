@@ -342,9 +342,11 @@ impl Player {
 
     /// Runs the adapter's `shuffle` or `repeat` function, which is also the
     /// name that `Error::Rejected` reports. The adapter sets a mode without
-    /// a check, so check here.
+    /// a check, so check here. A failed read is kept until after the now
+    /// playing check, as in `command`.
     fn set_mode(&self, function: &'static str, command: i64, mode: i64) -> Result<()> {
-        if !self.read(false)?.can(command) || !self.is_now_playing()? {
+        let settable = self.read(false).map(|info| info.can(command));
+        if !self.is_now_playing()? || !settable? {
             return Err(Error::Rejected(function));
         }
         self.adapter.run(&[function, &mode.to_string()], function)?;
