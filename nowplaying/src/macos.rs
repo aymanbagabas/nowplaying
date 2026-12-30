@@ -287,18 +287,21 @@ impl Player {
         self.read(true)?.artwork()
     }
 
+    /// A failed read is kept until after the check, so that a player that
+    /// is not the now playing app reports `Error::Rejected`.
     pub fn command(&self, command: Command) -> Result<()> {
         let id = match command {
-            Command::Play => PLAY,
-            Command::Pause => PAUSE,
-            Command::Toggle => self.read(false)?.toggle(),
-            Command::Stop => STOP,
-            Command::Next => NEXT,
-            Command::Previous => PREVIOUS,
+            Command::Play => Ok(PLAY),
+            Command::Pause => Ok(PAUSE),
+            Command::Toggle => self.read(false).map(|info| info.toggle()),
+            Command::Stop => Ok(STOP),
+            Command::Next => Ok(NEXT),
+            Command::Previous => Ok(PREVIOUS),
         };
         if !self.is_now_playing()? {
             return Err(Error::Rejected(command.name()));
         }
+        let id = id?;
         // The adapter checks that the app supports the command.
         self.adapter
             .run(&["send", &id.to_string()], command.name())?;
@@ -306,8 +309,10 @@ impl Player {
     }
 
     pub fn set_position(&self, position: Duration) -> Result<()> {
-        // The adapter sends a seek without a check, so check here.
-        if !self.read(false)?.can(SEEK) || !self.is_now_playing()? {
+        // The adapter sends a seek without a check, so check here. A failed
+        // read is kept until after the now playing check, as in `command`.
+        let seekable = self.read(false).map(|info| info.can(SEEK));
+        if !self.is_now_playing()? || !seekable? {
             return Err(Error::Rejected("seek"));
         }
         let micros = position.as_micros().min(i64::MAX as u128).to_string();
