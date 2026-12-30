@@ -271,9 +271,11 @@ impl Player {
     }
 
     /// Only the now playing app accepts commands, so the other players have
-    /// no capabilities.
+    /// no capabilities. When the read of the now playing app fails, this
+    /// player counts as another player, so that a slow now playing app does
+    /// not stop the read of this one.
     pub fn status(&self) -> Result<Status> {
-        let (info, current) = match self.now_playing()? {
+        let (info, current) = match self.now_playing().ok().flatten() {
             Some(info) => (info, true),
             None => (self.read(false)?, false),
         };
