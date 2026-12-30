@@ -358,8 +358,11 @@ The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
   the player (the same process) is still the now playing app. The check and
   the command are two steps, so an app switch in between sends the command to
   the new app.
-- `now watch` and `Client::watch` follow only the now playing app, not the
-  other players.
+- `now watch` and `Client::watch` report only the now playing app, not the
+  other players. macOS does not always say when another app becomes the now
+  playing app: when the now playing app quits, the watch reports the next
+  one, but when a new app starts to play and takes over, the watch can stay
+  silent. `now` and `now list` always show the now playing app.
 - A watch runs two small `/usr/bin/perl` processes: the adapter's stream and a
   guard that stops it if your program dies. Dropping the `Watch` stops both.
 - macOS only says whether an app is playing, so a stopped app shows as

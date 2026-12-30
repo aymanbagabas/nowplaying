@@ -12,6 +12,8 @@
 //!
 //! A watch runs the adapter's `stream` function, which prints the now
 //! playing information of the now playing app each time that it changes.
+//! MediaRemote does not always tell it when another app becomes the now
+//! playing app, so the watch can miss a switch.
 
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::ffi::OsStringExt;

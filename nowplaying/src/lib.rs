@@ -97,9 +97,13 @@ impl Client {
     /// # Ok::<(), nowplaying::Error>(())
     /// ```
     ///
-    /// On macOS, the listener follows only the now playing app, so it reports
-    /// at most one player at a time. When another app becomes the now
-    /// playing app, the old player is removed and the new one is changed.
+    /// On macOS, the listener reports only the now playing app, so it tells
+    /// about at most one player at a time. It reports the changes of that
+    /// app. It reports a switch to another app only when macOS sends one,
+    /// which it does not always do: when the now playing app quits, the
+    /// listener removes it and reports the next app, but when another app
+    /// starts to play and becomes the now playing app, it can report
+    /// nothing. Use [`Client::current`] to read the now playing app.
     ///
     /// The listener runs on its own thread. On macOS, it also runs two
     /// `/usr/bin/perl` processes: the adapter and a guard that stops the
