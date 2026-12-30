@@ -9,7 +9,7 @@
 //! information, and each one is a player. `get --bundle-id` reads any of
 //! them, but `send` and `seek` go only to the app that the system selects as
 //! the now playing app, so only that player accepts commands. `list` marks
-//! that app.
+//! that app, and a plain `get` reads only that app.
 //!
 //! A watch runs the adapter's `stream` function, which prints the now
 //! playing information of the now playing app each time that it changes.
@@ -272,8 +272,9 @@ impl Player {
     }
 
     /// Only the now playing app accepts commands, so the other players have
-    /// no capabilities. When `list` fails, the player counts as another
-    /// player, so that a slow app does not stop the read of this one.
+    /// no capabilities. When the read of the now playing app fails, the
+    /// player counts as another player, so that a slow app does not stop the
+    /// read of this one.
     pub fn status(&self) -> Result<Status> {
         let mut status = self.read(false)?.status(now_micros());
         if !self.is_now_playing().unwrap_or(false) {
@@ -317,10 +318,7 @@ impl Player {
     /// The adapter sends commands only to the now playing app, so a command
     /// must not go out when another app is.
     fn is_now_playing(&self) -> Result<bool> {
-        let infos = self.adapter.list()?;
-        Ok(infos
-            .iter()
-            .any(|info| info.pid == self.pid && info.now_playing()))
+        Ok(self.adapter.now_playing_pid()? == Some(self.pid))
     }
 
     fn read(&self, artwork: bool) -> Result<Info> {
@@ -389,6 +387,13 @@ impl Adapter {
         Info::parse(&self.run(&args, "get")?)
     }
 
+    /// The process of the now playing app. A plain `get` reads only that
+    /// app, so it is much faster than `list`, which reads every app.
+    fn now_playing_pid(&self) -> Result<Option<i64>> {
+        let json = self.run(&["get", "--no-artwork", "--allow-missing-title"], "get")?;
+        Ok(Info::parse(&json)?.pop().map(|info| info.pid))
+    }
+
     /// Reads every app that gives now playing information.
     fn list(&self) -> Result<Vec<Info>> {
         Info::parse(&self.run(&["list"], "list")?)
@@ -438,7 +443,16 @@ impl Adapter {
                 .into(),
             ));
         }
-        String::from_utf8(output.stdout).map_err(|err| Error::Platform(Box::new(err)))
+        let stdout =
+            String::from_utf8(output.stdout).map_err(|err| Error::Platform(Box::new(err)))?;
+        // When MediaRemote does not answer in time, a plain `get` prints
+        // `null`, as it does when no app plays, and exits with success.
+        if stdout.trim() == "null" && stderr.contains("timed out") {
+            return Err(Error::Platform(
+                format!("mediaremote-adapter {}: {}", args[0], stderr.trim()).into(),
+            ));
+        }
+        Ok(stdout)
     }
 }
 
@@ -495,19 +509,23 @@ struct Info {
 }
 
 impl Info {
-    /// Reads what `get --bundle-id` or `list` prints: a list of
-    /// dictionaries.
+    /// Reads what `get` or `list` prints: `null`, one dictionary, or a list
+    /// of them.
     fn parse(json: &str) -> Result<Vec<Self>> {
-        let Ok(Value::Array(items)) = serde_json::from_str(json) else {
-            return Err(Error::Platform(
+        let value = serde_json::from_str(json).map_err(|_| {
+            Error::Platform(
                 format!("mediaremote-adapter printed invalid JSON: {}", json.trim()).into(),
-            ));
-        };
-        // An app without a process cannot be told from the others.
-        Ok(items
-            .into_iter()
-            .filter_map(|item| Self::new(item, json).ok())
-            .collect())
+            )
+        })?;
+        match value {
+            Value::Null => Ok(Vec::new()),
+            // An app without a process cannot be told from the others.
+            Value::Array(items) => Ok(items
+                .into_iter()
+                .filter_map(|item| Self::new(item, json).ok())
+                .collect()),
+            value => Ok(vec![Self::new(value, json)?]),
+        }
     }
 
     /// Reads a `get` dictionary. `json` is the text that it came from, for
@@ -849,6 +867,13 @@ mod tests {
         )
         .unwrap();
         assert!(find_now_playing(idle).is_none());
+    }
+
+    #[test]
+    fn null_means_no_player() {
+        assert!(Info::parse("null\n").unwrap().is_empty());
+        assert!(Info::parse("{}").is_err());
+        assert_eq!(Info::parse(r#"{"processIdentifier":7}"#).unwrap()[0].pid, 7);
     }
 
     #[test]
