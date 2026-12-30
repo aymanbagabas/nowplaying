@@ -60,12 +60,13 @@ impl Client {
     }
 
     /// WinRT gives no session id, so the current session is found among
-    /// the sessions, which give the ids.
+    /// the sessions, which give the ids. The sessions are read first, so the
+    /// current session cannot close before they are read.
     pub fn current(&self) -> Result<Option<Player>> {
+        let mut players = sessions(&self.manager)?;
         let Some(current) = optional(self.manager.GetCurrentSession())? else {
             return Ok(None);
         };
-        let mut players = sessions(&self.manager)?;
         Ok(locate(&current, &players)?.map(|i| players.swap_remove(i)))
     }
 
@@ -408,9 +409,10 @@ impl Player {
     }
 
     /// WinRT gives a new object for each call and no session id, so only
-    /// the ids can be compared.
+    /// the ids and apps can be compared. The app keeps the second session
+    /// of `A` apart from the first session of an app named `A#2`.
     pub fn same(&self, other: &Self) -> bool {
-        self.id == other.id
+        self.id == other.id && self.app == other.app
     }
 
     pub fn status(&self) -> Result<Status> {
