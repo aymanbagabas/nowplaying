@@ -190,6 +190,11 @@ impl Player {
     /// several players, the later ones get a `#2`, `#3`, ... suffix, such as
     /// `chrome.exe#2` or `com.apple.Safari#2`.
     ///
+    /// The suffixes come from the players that exist at the time of the
+    /// call. When an earlier player of the same app goes away, a later call
+    /// gives its identifier to the next player. Use an identifier only for
+    /// a short time, and keep the `Player` to use the same player again.
+    ///
     /// On macOS, an app that plays through a helper process gets the
     /// identifier of the app. A process without a bundle gets its process
     /// name, and its reads return [`Error::Platform`].

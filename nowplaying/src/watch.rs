@@ -56,7 +56,9 @@ pub enum Event {
 /// the first free identifier, so it can differ from the identifier that
 /// [`Client::players`](crate::Client::players) gives to it. On macOS, a new
 /// player gets the identifier that `Client::players` gives, so it can be
-/// `app#2` when the watch has no player `app`.
+/// `app#2` when the watch has no player `app`. When that lookup fails or
+/// does not find the process, the player gets the app identifier without a
+/// suffix.
 ///
 /// An error with one player, such as a failed read, comes as one `Err`, and
 /// the events go on. When the listener stops, for example because the
