@@ -102,6 +102,11 @@ impl Client {
     /// # Ok::<(), nowplaying::Error>(())
     /// ```
     ///
+    /// On macOS, the listener reports only the now playing app. When that
+    /// app quits, the listener reports the next one, but when another app
+    /// takes over, it can report nothing. [`Client::current`] always gives
+    /// the now playing app.
+    ///
     /// The listener runs on its own thread. On macOS, it also runs two
     /// `/usr/bin/perl` processes: the adapter and a guard that stops the
     /// adapter if this process dies. Both stop when the `Watch` is dropped.
