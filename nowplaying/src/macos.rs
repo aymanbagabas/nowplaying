@@ -262,6 +262,10 @@ impl Player {
         &self.app
     }
 
+    pub fn same(&self, other: &Self) -> bool {
+        self.pid == other.pid
+    }
+
     /// Only the now playing app accepts commands, so the other players have
     /// no capabilities.
     pub fn status(&self) -> Result<Status> {

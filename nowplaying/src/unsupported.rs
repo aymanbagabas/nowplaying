@@ -36,6 +36,10 @@ impl Player {
         ""
     }
 
+    pub fn same(&self, _: &Self) -> bool {
+        false
+    }
+
     pub fn status(&self) -> Result<Status> {
         Err(Error::UnsupportedPlatform)
     }

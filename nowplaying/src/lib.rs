@@ -74,10 +74,18 @@ impl Client {
         Ok(self.inner.current()?.map(|inner| Player { inner }))
     }
 
-    /// Tells whether `player` is the current player now: whether
-    /// [`Client::current`] gives a player with the same identifier.
+    /// Tells whether `player` is the current player now, with the same rules
+    /// as [`Client::current`].
+    ///
+    /// The check compares the process on macOS and the bus name on MPRIS.
+    /// Windows gives a session no identity, so there it compares
+    /// identifiers. When an earlier session of the same app closes, the
+    /// identifiers of the later ones change, and the answer for an old
+    /// `Player` can be wrong.
     pub fn is_current(&self, player: &Player) -> Result<bool> {
-        Ok(self.current()?.is_some_and(|c| c.id() == player.id()))
+        Ok(self
+            .current()?
+            .is_some_and(|current| current.inner.same(&player.inner)))
     }
 
     /// Finds a player by its identifier.
