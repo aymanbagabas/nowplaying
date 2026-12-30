@@ -67,16 +67,18 @@ impl Client {
                 app: entry.app,
                 bundle: entry.bundle,
                 pid: entry.pid,
-                now_playing: entry.now_playing,
                 adapter: self.adapter.clone(),
             })
             .collect())
     }
 
-    /// The current player is the now playing app, as the `list` call that
-    /// made `players` saw it.
+    /// The current player is the now playing app now. A plain `get` gives
+    /// its process with one adapter call.
     pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
-        Ok(players.iter().position(|player| player.now_playing))
+        let Some(pid) = self.adapter.now_playing()? else {
+            return Ok(None);
+        };
+        Ok(players.iter().position(|player| player.pid == pid))
     }
 
     /// The sessions are the processes of the now playing apps.
@@ -246,8 +248,6 @@ pub(crate) struct Player {
     /// The process of the app. It tells this player from the other
     /// processes of the same app, and from a later process of it.
     pid: i64,
-    /// Whether the player was the now playing app when it was listed.
-    now_playing: bool,
     adapter: Arc<Adapter>,
 }
 
@@ -257,11 +257,7 @@ impl Player {
     }
 
     pub fn is_current(&self) -> Result<bool> {
-        Ok(self
-            .adapter
-            .list()?
-            .iter()
-            .any(|entry| entry.pid == self.pid && entry.now_playing))
+        Ok(self.adapter.now_playing()? == Some(self.pid))
     }
 
     pub fn status(&self) -> Result<Status> {
@@ -344,7 +340,6 @@ struct Entry {
     pid: i64,
     bundle: Option<String>,
     app: String,
-    now_playing: bool,
 }
 
 impl Entry {
@@ -375,7 +370,6 @@ impl Entry {
                         pid,
                     ),
                     bundle,
-                    now_playing: item.get("nowPlaying").and_then(Value::as_bool) == Some(true),
                 })
             })
             .collect();
@@ -439,6 +433,11 @@ impl Adapter {
             args.push("--no-artwork");
         }
         Info::parse_list(&self.run(&args, "get")?)
+    }
+
+    /// The process of the now playing app, or `None` when there is none.
+    fn now_playing(&self) -> Result<Option<i64>> {
+        Ok(self.get(false)?.map(|info| info.pid))
     }
 
     fn list(&self) -> Result<Vec<Entry>> {
@@ -895,15 +894,15 @@ mod tests {
         .unwrap();
         let summary: Vec<_> = entries
             .iter()
-            .map(|e| (e.pid, e.app.as_str(), e.bundle.as_deref(), e.now_playing))
+            .map(|e| (e.pid, e.app.as_str(), e.bundle.as_deref()))
             .collect();
         // Sorted by process, without the entry that has no process.
         assert_eq!(
             summary,
             [
-                (7, "com.example.player", Some("com.example.player"), true),
-                (9, "com.apple.Safari", Some("com.apple.WebKit.GPU"), false),
-                (2147483000, "pid 2147483000", None, false),
+                (7, "com.example.player", Some("com.example.player")),
+                (9, "com.apple.Safari", Some("com.apple.WebKit.GPU")),
+                (2147483000, "pid 2147483000", None),
             ]
         );
         assert!(Entry::parse("[]").unwrap().is_empty());
