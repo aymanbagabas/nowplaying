@@ -1,7 +1,6 @@
 //! Read and control the media players that the operating system knows about.
 //!
-//! On macOS, the library sees every app that gives now playing information,
-//! but it controls only the now playing app.
+//! On macOS, the library controls only the now playing app.
 //!
 //! The library reads only the native API of each operating system. It does
 //! no network I/O, so it gives artwork at a web address as [`Artwork::Url`].
@@ -58,18 +57,15 @@ impl Client {
         })
     }
 
-    /// Returns all players that the operating system reports. On macOS, these
-    /// are the apps that give now playing information, one player for each
-    /// process.
+    /// Returns all players that the operating system reports.
     pub fn players(&self) -> Result<Vec<Player>> {
         let players = self.inner.players()?;
         Ok(players.into_iter().map(|inner| Player { inner }).collect())
     }
 
-    /// Returns the current player. Windows and macOS select it: on macOS, it
-    /// is the now playing app. MPRIS has no current player, so the library
-    /// selects the first player that plays, else the first one that is
-    /// paused, else the first one, in id order.
+    /// Returns the current player. Windows and macOS select it. MPRIS has no
+    /// current player, so the library selects the first player that plays,
+    /// else the first one that is paused, else the first one, in id order.
     pub fn current(&self) -> Result<Option<Player>> {
         Ok(self.inner.current()?.map(|inner| Player { inner }))
     }
@@ -161,25 +157,28 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
     }
 }
 
-/// One media player, or one media session of an app.
+/// One media player, or one media session of an app. On macOS, a player is
+/// one process of an app.
 ///
-/// On macOS, a player is one process of an app. Only the now playing app
-/// accepts commands: the commands of another player return
-/// [`Error::Rejected`], and its [`Status::capabilities`] are all `false`.
-/// When the process stops or no longer gives now playing information, the
-/// calls that read the player return [`Error::Platform`].
+/// After a player goes away, a call to it can return [`Error::Platform`].
+///
+/// On macOS, only the now playing app accepts commands: the commands of
+/// another player return [`Error::Rejected`], and its
+/// [`Status::capabilities`] are all `false`.
 pub struct Player {
     inner: platform::Player,
 }
 
 impl Player {
-    /// A unique identifier, for example `Spotify.exe` or `chrome.exe#2` on
-    /// Windows, the MPRIS bus name without its prefix, such as `vlc`, or the
-    /// bundle identifier of the app on macOS, such as `com.spotify.client`.
+    /// A unique identifier, for example `Spotify.exe` on Windows, the MPRIS
+    /// bus name without its prefix, such as `vlc`, or the bundle identifier
+    /// of the app on macOS, such as `com.spotify.client`. When an app has
+    /// several players, the later ones get a `#2`, `#3`, ... suffix, such as
+    /// `chrome.exe#2` or `com.apple.Safari#2`.
+    ///
     /// On macOS, an app that plays through a helper process gets the
     /// identifier of the app, and a process without a bundle gets its
-    /// process name. A later process of the same app gets a `#2`, `#3`, ...
-    /// suffix, such as `com.apple.Safari#2`.
+    /// process name.
     pub fn id(&self) -> &str {
         self.inner.id()
     }
