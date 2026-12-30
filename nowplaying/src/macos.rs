@@ -288,9 +288,6 @@ impl Player {
     }
 
     pub fn command(&self, command: Command) -> Result<()> {
-        if !self.is_now_playing()? {
-            return Err(Error::Rejected(command.name()));
-        }
         let id = match command {
             Command::Play => PLAY,
             Command::Pause => PAUSE,
@@ -299,6 +296,9 @@ impl Player {
             Command::Next => NEXT,
             Command::Previous => PREVIOUS,
         };
+        if !self.is_now_playing()? {
+            return Err(Error::Rejected(command.name()));
+        }
         // The adapter checks that the app supports the command.
         self.adapter
             .run(&["send", &id.to_string()], command.name())?;
@@ -307,7 +307,7 @@ impl Player {
 
     pub fn set_position(&self, position: Duration) -> Result<()> {
         // The adapter sends a seek without a check, so check here.
-        if !self.is_now_playing()? || !self.read(false)?.can(SEEK) {
+        if !self.read(false)?.can(SEEK) || !self.is_now_playing()? {
             return Err(Error::Rejected("seek"));
         }
         let micros = position.as_micros().min(i64::MAX as u128).to_string();
@@ -316,7 +316,9 @@ impl Player {
     }
 
     /// The adapter sends commands only to the now playing app, so a command
-    /// must not go out when another app is.
+    /// must not go out when another app is. Call it after the other reads,
+    /// right before the send, so that another app has the least time to
+    /// take over.
     fn is_now_playing(&self) -> Result<bool> {
         Ok(self.adapter.now_playing_pid()? == Some(self.pid))
     }
