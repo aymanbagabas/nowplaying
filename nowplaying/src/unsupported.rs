@@ -14,7 +14,7 @@ impl Client {
         Err(Error::UnsupportedPlatform)
     }
 
-    pub fn current(&self, _: &[Player]) -> Result<Option<usize>> {
+    pub fn current(&self) -> Result<Option<Player>> {
         Err(Error::UnsupportedPlatform)
     }
 
@@ -28,12 +28,17 @@ pub(crate) struct Watch;
 pub(crate) struct Player;
 
 impl Player {
+    pub fn id(&self) -> &str {
+        ""
+    }
+
     pub fn app(&self) -> &str {
         ""
     }
 
-    pub fn is_current(&self) -> Result<bool> {
-        Err(Error::UnsupportedPlatform)
+    /// No player exists here, so this only keeps `==` reflexive.
+    pub fn same(&self, _: &Self) -> bool {
+        true
     }
 
     pub fn status(&self) -> Result<Status> {

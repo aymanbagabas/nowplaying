@@ -60,16 +60,27 @@ impl Client {
     /// Returns all players that the operating system reports. On macOS, this
     /// is at most one player: the now playing app.
     pub fn players(&self) -> Result<Vec<Player>> {
-        Ok(wrap(self.inner.players()?).collect())
+        let players = self.inner.players()?;
+        Ok(players.into_iter().map(|inner| Player { inner }).collect())
     }
 
     /// Returns the current player. Windows and macOS select it. MPRIS has no
     /// current player, so the library selects the first player that plays,
     /// else the first one that is paused, else the first one, in id order.
+    ///
+    /// Windows gives a session no identity. When two sessions of one app
+    /// look the same, the current player can get the identifier of the
+    /// other session. Read [`Player::id`].
     pub fn current(&self) -> Result<Option<Player>> {
-        let sessions = self.inner.players()?;
-        let current = self.inner.current(&sessions)?;
-        Ok(current.and_then(|i| wrap(sessions).nth(i)))
+        Ok(self.inner.current()?.map(|inner| Player { inner }))
+    }
+
+    /// Tells whether `player` is the current player now, with the same rules
+    /// as [`Client::current`]. It compares the players with `==`, so read
+    /// the [`PartialEq`] implementation of [`Player`] for the limits on
+    /// Windows.
+    pub fn is_current(&self, player: &Player) -> Result<bool> {
+        Ok(self.current()?.as_ref() == Some(player))
     }
 
     /// Finds a player by its identifier.
@@ -104,17 +115,11 @@ impl Client {
     }
 }
 
-fn wrap(sessions: Vec<platform::Player>) -> impl Iterator<Item = Player> {
-    let ids = unique_ids(sessions.iter().map(platform::Player::app));
-    sessions
-        .into_iter()
-        .zip(ids)
-        .map(|(inner, id)| Player { inner, id })
-}
-
-/// One app can have several sessions, so later sessions of an app get a
-/// `#2`, `#3`, ... suffix.
-fn unique_ids<'a>(apps: impl Iterator<Item = &'a str>) -> Vec<String> {
+/// Makes the ids of a backend whose sessions have no id of their own. One
+/// app can have several sessions, so later sessions of an app get a `#2`,
+/// `#3`, ... suffix.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn unique_ids<'a>(apps: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut seen: Vec<&str> = Vec::new();
     apps.map(|app| {
         let n = seen.iter().filter(|&&s| s == app).count() + 1;
@@ -151,10 +156,24 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 /// On macOS, a player works only while its process is the now playing app.
 /// When another app or no app is the now playing app, or when the app
 /// starts again, the calls that read or control the player return
-/// [`Error::Platform`]. [`Player::is_current`] then returns `false`.
+/// [`Error::Platform`].
 pub struct Player {
     inner: platform::Player,
-    id: String,
+}
+
+/// Two players are equal when they are the same native player: the same
+/// process on macOS and the same bus name on MPRIS. The players can come
+/// from different calls, such as [`Client::players`] and
+/// [`Client::current`].
+///
+/// Windows gives a session no identity, so there two players are equal
+/// when their identifiers and apps are equal. When an earlier session of
+/// the same app closes, the identifiers of the later ones change, and an
+/// old `Player` can be equal to a different session.
+impl PartialEq for Player {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner.same(&other.inner)
+    }
 }
 
 impl Player {
@@ -164,19 +183,18 @@ impl Player {
     /// On macOS, an app that plays through a helper process gets the
     /// identifier of the app, and a process without a bundle gets its
     /// process name.
+    ///
+    /// On Windows, GSMTC gives a session no identity. When two sessions of
+    /// one app look the same, their identifiers can be swapped, so
+    /// [`Client::is_current`] and [`Client::find`] can select the other
+    /// session.
     pub fn id(&self) -> &str {
-        &self.id
+        self.inner.id()
     }
 
     /// The identifier of the app, which several players can share.
     pub fn app(&self) -> &str {
         self.inner.app()
-    }
-
-    /// Tells whether this player is the current one now, with the same rules
-    /// as [`Client::current`].
-    pub fn is_current(&self) -> Result<bool> {
-        self.inner.is_current()
     }
 
     /// Reads the current state of the player.

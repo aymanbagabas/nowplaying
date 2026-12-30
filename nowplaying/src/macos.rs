@@ -68,8 +68,8 @@ impl Client {
     }
 
     /// The only player is the now playing app.
-    pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
-        Ok((!players.is_empty()).then_some(0))
+    pub fn current(&self) -> Result<Option<Player>> {
+        Ok(self.players()?.pop())
     }
 
     /// The sessions are the processes of the now playing apps.
@@ -221,15 +221,17 @@ pub(crate) struct Player {
 }
 
 impl Player {
+    /// There is at most one player, so the id is the app.
+    pub fn id(&self) -> &str {
+        &self.app
+    }
+
     pub fn app(&self) -> &str {
         &self.app
     }
 
-    pub fn is_current(&self) -> Result<bool> {
-        Ok(self
-            .adapter
-            .get(false)?
-            .is_some_and(|info| info.pid == self.pid))
+    pub fn same(&self, other: &Self) -> bool {
+        self.pid == other.pid
     }
 
     pub fn status(&self) -> Result<Status> {
