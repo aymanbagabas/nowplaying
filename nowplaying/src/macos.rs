@@ -230,6 +230,10 @@ impl Player {
         &self.app
     }
 
+    pub fn same(&self, other: &Self) -> bool {
+        self.pid == other.pid
+    }
+
     pub fn status(&self) -> Result<Status> {
         Ok(self.read(false)?.status(now_micros()))
     }

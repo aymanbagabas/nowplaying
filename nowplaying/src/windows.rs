@@ -407,6 +407,12 @@ impl Player {
         &self.app
     }
 
+    /// WinRT gives a new object for each call and no session id, so only
+    /// the ids can be compared.
+    pub fn same(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+
     pub fn status(&self) -> Result<Status> {
         let info = self.session.GetPlaybackInfo()?;
         let controls = info.Controls()?;

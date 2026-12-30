@@ -313,6 +313,10 @@ impl Player {
         &self.app
     }
 
+    pub fn same(&self, other: &Self) -> bool {
+        self.bus_name == other.bus_name
+    }
+
     pub fn status(&self) -> Result<Status> {
         let mut props = self.properties()?;
         let flag = |props: &HashMap<String, OwnedVariant>, name: &str| {
