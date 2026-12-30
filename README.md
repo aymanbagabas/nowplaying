@@ -356,10 +356,11 @@ The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
   returns `Error::Rejected`, and its `capabilities` are all `false`. The
   check and the command are two steps, so an app switch in between sends the
   command to the new app.
-- `now watch` and `Client::watch` report only the now playing app. When it
-  quits, the watch reports the next one, but when another app takes over,
-  the watch can stay silent. `now` and `now list` always show the now
-  playing app.
+- `now watch` and `Client::watch` report only the now playing app, and the
+  handoff to the next app is best effort. When the app quits, the watch
+  reports the next one, but it can miss the exit of a process without a
+  bundle. When another app takes over, the watch can stay silent. `now list`
+  always marks the now playing app with `*`.
 - A watch runs two small `/usr/bin/perl` processes: the adapter's stream and a
   guard that stops it if your program dies. Dropping the `Watch` stops both.
 - macOS only says whether an app is playing, so a stopped app shows as
