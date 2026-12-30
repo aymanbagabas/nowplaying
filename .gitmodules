@@ -1,3 +1,4 @@
 [submodule "nowplaying/mediaremote-adapter"]
 	path = nowplaying/mediaremote-adapter
-	url = https://github.com/ungive/mediaremote-adapter
+	url = https://github.com/aymanbagabas/mediaremote-adapter.git
+	branch = aymanbagabas/list
