@@ -60,16 +60,15 @@ impl Client {
     /// Returns all players that the operating system reports. On macOS, this
     /// is at most one player: the now playing app.
     pub fn players(&self) -> Result<Vec<Player>> {
-        Ok(wrap(self.inner.players()?).collect())
+        let players = self.inner.players()?;
+        Ok(players.into_iter().map(|inner| Player { inner }).collect())
     }
 
     /// Returns the current player. Windows and macOS select it. MPRIS has no
     /// current player, so the library selects the first player that plays,
     /// else the first one that is paused, else the first one, in id order.
     pub fn current(&self) -> Result<Option<Player>> {
-        let sessions = self.inner.players()?;
-        let current = self.inner.current(&sessions)?;
-        Ok(current.and_then(|i| wrap(sessions).nth(i)))
+        Ok(self.inner.current()?.map(|inner| Player { inner }))
     }
 
     /// Tells whether `player` is the current player now: whether
@@ -110,17 +109,11 @@ impl Client {
     }
 }
 
-fn wrap(sessions: Vec<platform::Player>) -> impl Iterator<Item = Player> {
-    let ids = unique_ids(sessions.iter().map(platform::Player::app));
-    sessions
-        .into_iter()
-        .zip(ids)
-        .map(|(inner, id)| Player { inner, id })
-}
-
-/// One app can have several sessions, so later sessions of an app get a
-/// `#2`, `#3`, ... suffix.
-fn unique_ids<'a>(apps: impl Iterator<Item = &'a str>) -> Vec<String> {
+/// Makes the ids of a backend whose sessions have no id of their own. One
+/// app can have several sessions, so later sessions of an app get a `#2`,
+/// `#3`, ... suffix.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn unique_ids<'a>(apps: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut seen: Vec<&str> = Vec::new();
     apps.map(|app| {
         let n = seen.iter().filter(|&&s| s == app).count() + 1;
@@ -160,7 +153,6 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 /// [`Error::Platform`].
 pub struct Player {
     inner: platform::Player,
-    id: String,
 }
 
 impl Player {
@@ -171,7 +163,7 @@ impl Player {
     /// identifier of the app, and a process without a bundle gets its
     /// process name.
     pub fn id(&self) -> &str {
-        &self.id
+        self.inner.id()
     }
 
     /// The identifier of the app, which several players can share.

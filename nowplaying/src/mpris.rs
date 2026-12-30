@@ -55,8 +55,9 @@ impl Client {
         players(&self.conn)
     }
 
-    pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
-        Ok(current(players))
+    pub fn current(&self) -> Result<Option<Player>> {
+        let mut players = players(&self.conn)?;
+        Ok(current(&players).map(|i| players.swap_remove(i)))
     }
 
     /// The sessions are the bus names of the players.
@@ -303,6 +304,11 @@ pub(crate) struct Player {
 }
 
 impl Player {
+    /// Bus names are unique, so the id is the app.
+    pub fn id(&self) -> &str {
+        &self.app
+    }
+
     pub fn app(&self) -> &str {
         &self.app
     }

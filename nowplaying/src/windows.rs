@@ -59,11 +59,14 @@ impl Client {
         sessions(&self.manager)
     }
 
-    pub fn current(&self, players: &[Player]) -> Result<Option<usize>> {
-        match optional(self.manager.GetCurrentSession())? {
-            Some(current) => locate(&current, players),
-            None => Ok(None),
-        }
+    /// WinRT gives no session id, so the current session is found among
+    /// the sessions, which give the ids.
+    pub fn current(&self) -> Result<Option<Player>> {
+        let Some(current) = optional(self.manager.GetCurrentSession())? else {
+            return Ok(None);
+        };
+        let mut players = sessions(&self.manager)?;
+        Ok(locate(&current, &players)?.map(|i| players.swap_remove(i)))
     }
 
     /// The sessions get keys from a counter, because WinRT gives no id.
@@ -337,15 +340,22 @@ fn take(old: &mut [Option<Tracked>], matches: impl Fn(&Tracked) -> bool) -> Opti
     slot.take().map(|t| t.key)
 }
 
+/// Reads the sessions. An id is the app and the position of the session
+/// among the sessions of its app.
 fn sessions(manager: &Manager) -> Result<Vec<Player>> {
     let sessions = manager.GetSessions()?;
-    let mut players: Vec<Player> = Vec::new();
+    let mut found = Vec::new();
     for i in 0..sessions.Size()? {
         let session = sessions.GetAt(i)?;
         let app = session.SourceAppUserModelId()?.to_string_lossy();
-        players.push(Player { app, session });
+        found.push((app, session));
     }
-    Ok(players)
+    let ids = crate::unique_ids(found.iter().map(|(app, _)| app.as_str()));
+    Ok(found
+        .into_iter()
+        .zip(ids)
+        .map(|((app, session), id)| Player { id, app, session })
+        .collect())
 }
 
 /// Returns the index of `session` in `players`.
@@ -383,11 +393,16 @@ fn fingerprint(session: &Session) -> Result<(WinStatus, i64, i64)> {
 }
 
 pub(crate) struct Player {
+    id: String,
     app: String,
     session: Session,
 }
 
 impl Player {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     pub fn app(&self) -> &str {
         &self.app
     }

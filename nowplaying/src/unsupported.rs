@@ -14,7 +14,7 @@ impl Client {
         Err(Error::UnsupportedPlatform)
     }
 
-    pub fn current(&self, _: &[Player]) -> Result<Option<usize>> {
+    pub fn current(&self) -> Result<Option<Player>> {
         Err(Error::UnsupportedPlatform)
     }
 
@@ -28,6 +28,10 @@ pub(crate) struct Watch;
 pub(crate) struct Player;
 
 impl Player {
+    pub fn id(&self) -> &str {
+        ""
+    }
+
     pub fn app(&self) -> &str {
         ""
     }
