@@ -72,6 +72,12 @@ impl Client {
         Ok(current.and_then(|i| wrap(sessions).nth(i)))
     }
 
+    /// Tells whether `player` is the current player now: whether
+    /// [`Client::current`] gives a player with the same identifier.
+    pub fn is_current(&self, player: &Player) -> Result<bool> {
+        Ok(self.current()?.is_some_and(|c| c.id() == player.id()))
+    }
+
     /// Finds a player by its identifier.
     ///
     /// An exact match (ignoring case) wins. Otherwise the query must match
@@ -151,7 +157,7 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 /// On macOS, a player works only while its process is the now playing app.
 /// When another app or no app is the now playing app, or when the app
 /// starts again, the calls that read or control the player return
-/// [`Error::Platform`]. [`Player::is_current`] then returns `false`.
+/// [`Error::Platform`].
 pub struct Player {
     inner: platform::Player,
     id: String,
@@ -171,12 +177,6 @@ impl Player {
     /// The identifier of the app, which several players can share.
     pub fn app(&self) -> &str {
         self.inner.app()
-    }
-
-    /// Tells whether this player is the current one now, with the same rules
-    /// as [`Client::current`].
-    pub fn is_current(&self) -> Result<bool> {
-        self.inner.is_current()
     }
 
     /// Reads the current state of the player.

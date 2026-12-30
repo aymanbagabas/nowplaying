@@ -225,13 +225,6 @@ impl Player {
         &self.app
     }
 
-    pub fn is_current(&self) -> Result<bool> {
-        Ok(self
-            .adapter
-            .get(false)?
-            .is_some_and(|info| info.pid == self.pid))
-    }
-
     pub fn status(&self) -> Result<Status> {
         Ok(self.read(false)?.status(now_micros()))
     }

@@ -10,7 +10,8 @@ fn main() -> nowplaying::Result<()> {
 
     for player in client.players()? {
         let status = player.status()?;
-        let mark = if player.is_current()? { '*' } else { ' ' };
+        let current = client.is_current(&player)?;
+        let mark = if current { '*' } else { ' ' };
         println!("{mark} {} [{}]", player.id(), status.playback);
     }
 

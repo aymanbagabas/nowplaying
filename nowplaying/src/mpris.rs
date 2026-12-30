@@ -307,11 +307,6 @@ impl Player {
         &self.app
     }
 
-    pub fn is_current(&self) -> Result<bool> {
-        let players = players(&self.conn)?;
-        Ok(current(&players).is_some_and(|i| players[i].bus_name == self.bus_name))
-    }
-
     pub fn status(&self) -> Result<Status> {
         let mut props = self.properties()?;
         let flag = |props: &HashMap<String, OwnedVariant>, name: &str| {
