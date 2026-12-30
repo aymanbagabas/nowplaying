@@ -61,13 +61,18 @@ impl Client {
 
     /// WinRT gives no session id, so the current session is found among
     /// the sessions, which give the ids. The sessions are read first, so the
-    /// current session cannot close before they are read.
+    /// current session cannot close before they are read. The player keeps
+    /// the current session itself, because the match can pick a twin session
+    /// of the same app.
     pub fn current(&self) -> Result<Option<Player>> {
         let mut players = sessions(&self.manager)?;
         let Some(current) = optional(self.manager.GetCurrentSession())? else {
             return Ok(None);
         };
-        Ok(locate(&current, &players)?.map(|i| players.swap_remove(i)))
+        Ok(locate(&current, &players)?.map(|i| Player {
+            session: current,
+            ..players.swap_remove(i)
+        }))
     }
 
     /// The sessions get keys from a counter, because WinRT gives no id.
