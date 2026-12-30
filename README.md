@@ -352,17 +352,14 @@ The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
   through `com.apple.WebKit.GPU` but shows up as `com.apple.Safari`. A process
   without a bundle uses its name. A second process of the same app gets
   `#2`, such as `com.apple.Safari#2`.
-- You can read every player, but macOS sends commands only to the now playing
-  app. A command to another player returns `Error::Rejected`, and its
-  `capabilities` are all `false`. Before each command, the library checks that
-  the player (the same process) is still the now playing app. The check and
-  the command are two steps, so an app switch in between sends the command to
-  the new app.
-- `now watch` and `Client::watch` report only the now playing app, not the
-  other players. macOS does not always say when another app becomes the now
-  playing app: when the now playing app quits, the watch reports the next
-  one, but when a new app starts to play and takes over, the watch can stay
-  silent. `now` and `now list` always show the now playing app.
+- Only the now playing app accepts commands. A command to another player
+  returns `Error::Rejected`, and its `capabilities` are all `false`. The
+  check and the command are two steps, so an app switch in between sends the
+  command to the new app.
+- `now watch` and `Client::watch` report only the now playing app. When it
+  quits, the watch reports the next one, but when another app takes over,
+  the watch can stay silent. `now` and `now list` always show the now
+  playing app.
 - A watch runs two small `/usr/bin/perl` processes: the adapter's stream and a
   guard that stops it if your program dies. Dropping the `Watch` stops both.
 - macOS only says whether an app is playing, so a stopped app shows as

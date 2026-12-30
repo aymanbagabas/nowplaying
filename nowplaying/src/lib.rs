@@ -97,13 +97,10 @@ impl Client {
     /// # Ok::<(), nowplaying::Error>(())
     /// ```
     ///
-    /// On macOS, the listener reports only the now playing app, so it tells
-    /// about at most one player at a time. It reports the changes of that
-    /// app. It reports a switch to another app only when macOS sends one,
-    /// which it does not always do: when the now playing app quits, the
-    /// listener removes it and reports the next app, but when another app
-    /// starts to play and becomes the now playing app, it can report
-    /// nothing. Use [`Client::current`] to read the now playing app.
+    /// On macOS, the listener reports only the now playing app. When that
+    /// app quits, the listener reports the next one, but when another app
+    /// takes over, it can report nothing. [`Client::current`] always gives
+    /// the now playing app.
     ///
     /// The listener runs on its own thread. On macOS, it also runs two
     /// `/usr/bin/perl` processes: the adapter and a guard that stops the
@@ -163,7 +160,7 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 /// accepts commands: the commands of another player return
 /// [`Error::Rejected`], and its [`Status::capabilities`] are all `false`.
 /// When the process stops or no longer gives now playing information, the
-/// calls that read or control the player return [`Error::Platform`].
+/// calls that read the player return [`Error::Platform`].
 pub struct Player {
     inner: platform::Player,
     id: String,
@@ -205,8 +202,7 @@ impl Player {
 
     /// Starts playback. The command methods return [`Error::Rejected`] when
     /// the player does not accept the command. [`Status::capabilities`]
-    /// tells which commands the player accepts now. On macOS, only the now
-    /// playing app accepts commands.
+    /// tells which commands the player accepts now.
     pub fn play(&self) -> Result<()> {
         self.inner.command(Command::Play)
     }
@@ -463,8 +459,7 @@ pub enum Error {
     PlayerNotFound(String),
     /// More than one player matches the query.
     AmbiguousPlayer { query: String, matches: Vec<String> },
-    /// The player refused the command. On macOS, a player that is not the
-    /// now playing app refuses every command.
+    /// The player refused the command.
     Rejected(&'static str),
     /// This operating system has no backend yet.
     UnsupportedPlatform,
