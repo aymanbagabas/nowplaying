@@ -31,7 +31,14 @@ The CLI downloads web artwork on Linux and the BSDs only, in `now/src/http.rs`,
 behind the default `http` feature. The library does no network I/O.
 
 `nowplaying/mediaremote-adapter` is a git submodule. Run
-`git submodule update --init` before you build.
+`git submodule update --init` before you build. It points at the
+`aymanbagabas/list` branch of the fork
+[aymanbagabas/mediaremote-adapter](https://github.com/aymanbagabas/mediaremote-adapter),
+because the macOS backend needs the `list` command of
+[ungive/mediaremote-adapter#52](https://github.com/ungive/mediaremote-adapter/pull/52).
+When that pull request merges, point the submodule back at
+`ungive/mediaremote-adapter` in `.gitmodules`. After the URL changes, run
+`git submodule sync` in each clone.
 
 ## Build and test
 
