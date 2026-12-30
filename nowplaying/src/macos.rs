@@ -308,17 +308,22 @@ impl Player {
             .filter(|info| info.pid == self.pid))
     }
 
-    /// A process without a bundle can only be read while it is the now
-    /// playing app.
+    /// `get --bundle-id` needs a bundle, so a process without one can only be
+    /// read while it is the now playing app.
     fn read(&self, artwork: bool) -> Result<Info> {
         self.adapter
             .get(self.bundle.as_deref(), artwork)?
             .into_iter()
             .find(|info| info.pid == self.pid)
             .ok_or_else(|| {
-                Error::Platform(
-                    format!("{} no longer gives now playing information", self.app).into(),
-                )
+                let message = match self.bundle {
+                    Some(_) => format!("{} no longer gives now playing information", self.app),
+                    None => format!(
+                        "{} has no bundle, so it can be read only while it is the now playing app",
+                        self.app
+                    ),
+                };
+                Error::Platform(message.into())
             })
     }
 }
