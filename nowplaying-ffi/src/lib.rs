@@ -349,18 +349,20 @@ pub unsafe extern "C" fn nowplaying_player_app(player: *const NowPlayingPlayer) 
 ///
 /// # Safety
 ///
-/// `player` must be NULL or a live player. `out` must be NULL or valid for
-/// writes.
+/// `client` must be NULL or a live client. `player` must be NULL or a live
+/// player. `out` must be NULL or valid for writes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nowplaying_player_is_current(
+pub unsafe extern "C" fn nowplaying_client_is_current(
+    client: *mut NowPlayingClient,
     player: *mut NowPlayingPlayer,
     out: *mut bool,
 ) -> NowPlayingResult {
     call(|| {
         let out = unsafe { reset(out, false) };
+        let client = unsafe { handle(client, "client") }?;
         let player = unsafe { handle(player, "player") }?;
         let out = required(out, "out")?;
-        *out = player.player.is_current()?;
+        *out = client.0.is_current(&player.player)?;
         Ok(NOWPLAYING_OK)
     })
 }
@@ -688,7 +690,7 @@ mod tests {
             );
             assert!(player.is_null());
             assert_eq!(
-                nowplaying_player_is_current(null_player, &mut current),
+                nowplaying_client_is_current(null_client, null_player, &mut current),
                 NOWPLAYING_ERR_INVALID_ARGUMENT
             );
             assert!(!current);

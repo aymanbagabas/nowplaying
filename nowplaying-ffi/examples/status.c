@@ -52,6 +52,7 @@ int main(void) {
   NowPlayingPlayer *player = NULL;
   NowPlayingStatus *status = NULL;
   NowPlayingResult result;
+  bool current = false;
   int code = 0;
   size_t i;
 
@@ -77,7 +78,14 @@ int main(void) {
     goto done;
   }
 
+  result = nowplaying_client_is_current(client, player, &current);
+  if (result != NOWPLAYING_OK) {
+    code = fail("nowplaying_client_is_current", result);
+    goto done;
+  }
+
   printf("%-13s %s\n", "id:", nowplaying_player_id(player));
+  printf("%-13s %s\n", "current:", current ? "yes" : "no");
   printf("%-13s %s\n", "app:", nowplaying_player_app(player));
   printf("%-13s %s\n", "playback:", playback(status->playback));
   printf("%-13s %s\n", "title:", text(status->metadata->title));

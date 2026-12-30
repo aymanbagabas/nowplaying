@@ -595,10 +595,12 @@ const char *nowplaying_player_app(const struct NowPlayingPlayer *player);
  *
  * # Safety
  *
- * `player` must be NULL or a live player. `out` must be NULL or valid for
- * writes.
+ * `client` must be NULL or a live client. `player` must be NULL or a live
+ * player. `out` must be NULL or valid for writes.
  */
-NowPlayingResult nowplaying_player_is_current(struct NowPlayingPlayer *player, bool *out);
+NowPlayingResult nowplaying_client_is_current(struct NowPlayingClient *client,
+                                              struct NowPlayingPlayer *player,
+                                              bool *out);
 
 /**
  * Reads the current state of a player.
