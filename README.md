@@ -350,9 +350,8 @@ The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
 - A player's id is the app's bundle id, such as `com.spotify.client`. Apps
   that play through a helper process get the id of the app: Safari plays
   through `com.apple.WebKit.GPU` but shows up as `com.apple.Safari`. A process
-  without a bundle uses its name, and it can be read only while it is the
-  now playing app. A second process of the same app gets `#2`, such as
-  `com.apple.Safari#2`.
+  without a bundle uses its name, and it cannot be read. A second process of
+  the same app gets `#2`, such as `com.apple.Safari#2`.
 - Only the now playing app accepts commands. A command to another player
   returns `Error::Rejected`, and its `capabilities` are all `false`. The
   check and the command are two steps, so an app switch in between sends the

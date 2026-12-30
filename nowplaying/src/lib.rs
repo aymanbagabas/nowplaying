@@ -177,8 +177,8 @@ impl Player {
     /// `chrome.exe#2` or `com.apple.Safari#2`.
     ///
     /// On macOS, an app that plays through a helper process gets the
-    /// identifier of the app, and a process without a bundle gets its
-    /// process name.
+    /// identifier of the app. A process without a bundle gets its process
+    /// name, and its reads return [`Error::Platform`].
     pub fn id(&self) -> &str {
         self.inner.id()
     }
