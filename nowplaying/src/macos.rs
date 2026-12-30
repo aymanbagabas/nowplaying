@@ -77,7 +77,9 @@ impl Client {
         Player {
             id,
             app: info.app(),
-            bundle: info.text("bundleIdentifier"),
+            bundle: info
+                .text("parentApplicationBundleIdentifier")
+                .or_else(|| info.text("bundleIdentifier")),
             pid: info.pid,
             adapter: self.adapter.clone(),
         }
@@ -245,7 +247,9 @@ pub(crate) struct Player {
     id: String,
     app: String,
     /// With it, `get --bundle-id` reads the player when it is not the now
-    /// playing app.
+    /// playing app. It is the bundle of the parent app when there is one,
+    /// because a helper such as `com.apple.WebKit.GPU` also plays for other
+    /// apps, and `get` reads each app that matches.
     bundle: Option<String>,
     /// The process tells this player from the other processes of the same
     /// app, and from a later process of it.
