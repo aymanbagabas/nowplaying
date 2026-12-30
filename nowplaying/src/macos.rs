@@ -7,7 +7,7 @@
 //!
 //! The adapter's `list` function gives every app that gives now playing
 //! information, and each one is a player. `get --bundle-id` reads any of
-//! them, but `send` and `seek` go only to the app that the system selects as
+//! them, but `send`, `seek`, `shuffle`, and `repeat` go only to the app that the system selects as
 //! the now playing app, so only that player accepts commands. `list` marks
 //! that app, and a plain `get` reads only that app.
 //!
@@ -49,6 +49,14 @@ const PREVIOUS: i64 = 5;
 const SEEK: i64 = 24;
 const SET_REPEAT: i64 = 25;
 const SET_SHUFFLE: i64 = 26;
+
+/// The MediaRemote shuffle and repeat modes. Shuffle mode 2 shuffles
+/// albums, which also counts as shuffle on.
+const SHUFFLE_OFF: i64 = 1;
+const SHUFFLE_TRACKS: i64 = 3;
+const REPEAT_OFF: i64 = 1;
+const REPEAT_TRACK: i64 = 2;
+const REPEAT_LIST: i64 = 3;
 
 pub(crate) struct Client {
     adapter: Arc<Adapter>,
@@ -320,6 +328,28 @@ impl Player {
         }
         let micros = position.as_micros().min(i64::MAX as u128).to_string();
         self.adapter.run(&["seek", &micros], "seek")?;
+        Ok(())
+    }
+
+    pub fn set_shuffle(&self, on: bool) -> Result<()> {
+        let mode = if on { SHUFFLE_TRACKS } else { SHUFFLE_OFF };
+        self.set_mode("shuffle", SET_SHUFFLE, mode)
+    }
+
+    pub fn set_repeat(&self, mode: Repeat) -> Result<()> {
+        self.set_mode("repeat", SET_REPEAT, repeat_mode(mode))
+    }
+
+    /// Runs the adapter's `shuffle` or `repeat` function, which is also the
+    /// name that `Error::Rejected` reports. The adapter sets a mode without
+    /// a check, so check here. A failed read is kept until after the now
+    /// playing check, as in `command`.
+    fn set_mode(&self, function: &'static str, command: i64, mode: i64) -> Result<()> {
+        let settable = self.read(false).map(|info| info.can(command));
+        if !self.is_now_playing()? || !settable? {
+            return Err(Error::Rejected(function));
+        }
+        self.adapter.run(&[function, &mode.to_string()], function)?;
         Ok(())
     }
 
@@ -651,18 +681,14 @@ impl Info {
             metadata,
             position,
             capabilities: self.capabilities(),
-            // The raw MediaRemote modes: 1 is off, 2 and 3 are on.
             shuffle: match self.mode("shuffleMode", SET_SHUFFLE, "ShuffleMode") {
-                Some(1) => Some(false),
-                Some(2 | 3) => Some(true),
+                Some(SHUFFLE_OFF) => Some(false),
+                Some(2 | SHUFFLE_TRACKS) => Some(true),
                 _ => None,
             },
-            repeat: match self.mode("repeatMode", SET_REPEAT, "RepeatMode") {
-                Some(1) => Some(Repeat::Off),
-                Some(2) => Some(Repeat::Track),
-                Some(3) => Some(Repeat::List),
-                _ => None,
-            },
+            repeat: self
+                .mode("repeatMode", SET_REPEAT, "RepeatMode")
+                .and_then(repeat),
             // Apps give a rate of 0 while they are paused.
             rate: self
                 .number("playbackRate")
@@ -708,6 +734,8 @@ impl Info {
             next: can(NEXT),
             previous: can(PREVIOUS),
             seek: can(SEEK),
+            shuffle: can(SET_SHUFFLE),
+            repeat: can(SET_REPEAT),
         }
     }
 
@@ -766,6 +794,23 @@ fn process_name(pid: i64) -> Option<String> {
     let len = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
     let name = String::from_utf8_lossy(buf.get(..usize::try_from(len).ok()?)?);
     (!name.is_empty()).then(|| name.into_owned())
+}
+
+fn repeat(mode: i64) -> Option<Repeat> {
+    match mode {
+        REPEAT_OFF => Some(Repeat::Off),
+        REPEAT_TRACK => Some(Repeat::Track),
+        REPEAT_LIST => Some(Repeat::List),
+        _ => None,
+    }
+}
+
+fn repeat_mode(mode: Repeat) -> i64 {
+    match mode {
+        Repeat::Off => REPEAT_OFF,
+        Repeat::Track => REPEAT_TRACK,
+        Repeat::List => REPEAT_LIST,
+    }
 }
 
 /// Maps the `mediaType` string. MediaRemote does not document its values;
@@ -965,6 +1010,22 @@ mod tests {
         );
         assert_eq!(commands.repeat, Some(Repeat::List));
         assert_eq!(commands.shuffle, None);
+        for mode in [Repeat::Off, Repeat::Track, Repeat::List] {
+            assert_eq!(repeat(repeat_mode(mode)), Some(mode));
+        }
+    }
+
+    #[test]
+    fn only_enabled_mode_commands_are_capabilities() {
+        let caps = parse(
+            r#"{"processIdentifier":7,"supportedCommands":[
+                {"id":25,"enabled":false,"options":{"kMRMediaRemoteCommandInfoRepeatMode":1}},
+                {"id":26,"enabled":true,"options":{"kMRMediaRemoteCommandInfoShuffleMode":1}}]}"#,
+        )
+        .status(0)
+        .capabilities;
+        assert!(caps.shuffle);
+        assert!(!caps.repeat);
     }
 
     #[test]

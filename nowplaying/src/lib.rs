@@ -266,6 +266,23 @@ impl Player {
     pub fn set_position(&self, position: Duration) -> Result<()> {
         self.inner.set_position(position)
     }
+
+    /// Turns shuffle on or off. It returns [`Error::Rejected`] when the
+    /// player does not accept it. [`Capabilities::shuffle`] tells whether
+    /// the player accepts it now.
+    ///
+    /// On macOS, `true` shuffles the tracks. An app that shuffles albums
+    /// also reads as shuffle on.
+    pub fn set_shuffle(&self, on: bool) -> Result<()> {
+        self.inner.set_shuffle(on)
+    }
+
+    /// Sets what the player plays again at the end. It returns
+    /// [`Error::Rejected`] when the player does not accept it.
+    /// [`Capabilities::repeat`] tells whether the player accepts it now.
+    pub fn set_repeat(&self, mode: Repeat) -> Result<()> {
+        self.inner.set_repeat(mode)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -476,6 +493,10 @@ pub struct Capabilities {
     pub next: bool,
     pub previous: bool,
     pub seek: bool,
+    /// Whether [`Player::set_shuffle`] works.
+    pub shuffle: bool,
+    /// Whether [`Player::set_repeat`] works.
+    pub repeat: bool,
 }
 
 /// The result type of the library.
