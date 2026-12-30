@@ -344,16 +344,22 @@ The full API is on [docs.rs](https://docs.rs/nowplaying-rs).
   time it runs, it writes them to a `nowplaying-<hash>` folder in your private
   cache directory (`getconf DARWIN_USER_CACHE_DIR`), never to a shared
   `$TMPDIR`.
-- macOS exposes only the app it considers "now playing", so there is at most
-  one player, and it's always the current one.
+- Every app that shares what it plays is a player, one for each process. The
+  current player is the app that macOS considers "now playing", the one in
+  Control Center.
 - A player's id is the app's bundle id, such as `com.spotify.client`. Apps
   that play through a helper process get the id of the app: Safari plays
   through `com.apple.WebKit.GPU` but shows up as `com.apple.Safari`. A process
-  without a bundle uses its name.
-- Before each read and command, the library checks that the same app (the
-  same process) is still the now playing app, and returns an error if not.
-  The check and the command are two steps, so an app switch in between sends
-  the command to the new app.
+  without a bundle uses its name. A second process of the same app gets
+  `#2`, such as `com.apple.Safari#2`.
+- You can read every player, but macOS sends commands only to the now playing
+  app. A command to another player returns `Error::Rejected`, and its
+  `capabilities` are all `false`. Before each command, the library checks that
+  the player (the same process) is still the now playing app. The check and
+  the command are two steps, so an app switch in between sends the command to
+  the new app.
+- `now watch` and `Client::watch` follow only the now playing app, not the
+  other players.
 - A watch runs two small `/usr/bin/perl` processes: the adapter's stream and a
   guard that stops it if your program dies. Dropping the `Watch` stops both.
 - macOS only says whether an app is playing, so a stopped app shows as

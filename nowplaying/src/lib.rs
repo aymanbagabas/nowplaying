@@ -1,6 +1,7 @@
 //! Read and control the media players that the operating system knows about.
 //!
-//! On macOS, the library sees and controls only the now playing app.
+//! On macOS, the library sees every app that gives now playing information,
+//! but it controls only the now playing app.
 //!
 //! The library reads only the native API of each operating system. It does
 //! no network I/O, so it gives artwork at a web address as [`Artwork::Url`].
@@ -57,15 +58,17 @@ impl Client {
         })
     }
 
-    /// Returns all players that the operating system reports. On macOS, this
-    /// is at most one player: the now playing app.
+    /// Returns all players that the operating system reports. On macOS, these
+    /// are the apps that give now playing information, one player for each
+    /// process.
     pub fn players(&self) -> Result<Vec<Player>> {
         Ok(wrap(self.inner.players()?).collect())
     }
 
-    /// Returns the current player. Windows and macOS select it. MPRIS has no
-    /// current player, so the library selects the first player that plays,
-    /// else the first one that is paused, else the first one, in id order.
+    /// Returns the current player. Windows and macOS select it: on macOS, it
+    /// is the now playing app. MPRIS has no current player, so the library
+    /// selects the first player that plays, else the first one that is
+    /// paused, else the first one, in id order.
     pub fn current(&self) -> Result<Option<Player>> {
         let sessions = self.inner.players()?;
         let current = self.inner.current(&sessions)?;
@@ -93,6 +96,10 @@ impl Client {
     /// }
     /// # Ok::<(), nowplaying::Error>(())
     /// ```
+    ///
+    /// On macOS, the listener follows only the now playing app, so it reports
+    /// at most one player at a time. When another app becomes the now
+    /// playing app, the old player is removed and the new one is changed.
     ///
     /// The listener runs on its own thread. On macOS, it also runs two
     /// `/usr/bin/perl` processes: the adapter and a guard that stops the
@@ -148,10 +155,11 @@ fn find_index(ids: &[&str], query: &str) -> Result<usize> {
 
 /// One media player, or one media session of an app.
 ///
-/// On macOS, a player works only while its process is the now playing app.
-/// When another app or no app is the now playing app, or when the app
-/// starts again, the calls that read or control the player return
-/// [`Error::Platform`]. [`Player::is_current`] then returns `false`.
+/// On macOS, a player is one process of an app. Only the now playing app
+/// accepts commands: the commands of another player return
+/// [`Error::Rejected`], and its [`Status::capabilities`] are all `false`.
+/// When the process stops or no longer gives now playing information, the
+/// calls that read or control the player return [`Error::Platform`].
 pub struct Player {
     inner: platform::Player,
     id: String,
@@ -199,7 +207,8 @@ impl Player {
 
     /// Starts playback. The command methods return [`Error::Rejected`] when
     /// the player does not accept the command. [`Status::capabilities`]
-    /// tells which commands the player accepts now.
+    /// tells which commands the player accepts now. On macOS, only the now
+    /// playing app accepts commands.
     pub fn play(&self) -> Result<()> {
         self.inner.command(Command::Play)
     }
@@ -456,7 +465,8 @@ pub enum Error {
     PlayerNotFound(String),
     /// More than one player matches the query.
     AmbiguousPlayer { query: String, matches: Vec<String> },
-    /// The player refused the command.
+    /// The player refused the command. On macOS, a player that is not the
+    /// now playing app refuses every command.
     Rejected(&'static str),
     /// This operating system has no backend yet.
     UnsupportedPlatform,

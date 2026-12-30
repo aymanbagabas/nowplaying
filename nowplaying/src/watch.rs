@@ -47,7 +47,8 @@ pub enum Event {
 /// It is an iterator of events. The first events give the state at the
 /// start: one [`Event::Changed`] for each player, then one
 /// [`Event::Current`]. After that, an event comes only when something
-/// changes.
+/// changes. On macOS, the events tell only about the now playing app; see
+/// [`Client::watch`](crate::Client::watch).
 ///
 /// An identifier stays the same for the life of the `Watch`, even when
 /// other players of the same app go away. A player that appears later gets
