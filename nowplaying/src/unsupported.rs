@@ -36,8 +36,9 @@ impl Player {
         ""
     }
 
+    /// No player exists here, so this only keeps `==` reflexive.
     pub fn same(&self, _: &Self) -> bool {
-        false
+        true
     }
 
     pub fn status(&self) -> Result<Status> {

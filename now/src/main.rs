@@ -444,7 +444,7 @@ fn status(player: &Player, json: bool) -> Result<()> {
 
 fn list(client: &Client, json: bool) -> Result<()> {
     let players = client.players()?;
-    let current = client.current()?.map(|p| p.id().to_owned());
+    let current = client.current()?;
     // One player that fails to answer must not hide the others.
     let rows: Vec<_> = players
         .iter()
@@ -453,7 +453,7 @@ fn list(client: &Client, json: bool) -> Result<()> {
                 warn!("now: {}: {err}", p.id());
                 Status::default()
             });
-            (p, status, current.as_deref() == Some(p.id()))
+            (p, status, current.as_ref() == Some(p))
         })
         .collect();
     if json {
