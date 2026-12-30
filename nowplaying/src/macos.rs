@@ -5,8 +5,10 @@
 //! [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) Perl
 //! script, which loads the adapter dylib into Perl and prints JSON.
 //!
-//! The adapter sees and controls only the app that the system selects as the
-//! now playing app, so there is at most one player.
+//! The adapter's `list` function gives every app that gives now playing
+//! information, and each one is a player. `get --bundle-id` reads any of
+//! them, but `send` and `seek` go only to the app that the system selects as
+//! the now playing app, so only that player accepts commands.
 //!
 //! A watch runs the adapter's `stream` function, which prints the now
 //! playing information each time that it changes.
@@ -57,19 +59,26 @@ impl Client {
     }
 
     pub fn players(&self) -> Result<Vec<Player>> {
-        let Some(info) = self.adapter.get(false)? else {
-            return Ok(Vec::new());
-        };
-        Ok(vec![Player {
-            app: info.app(),
-            pid: info.pid,
-            adapter: self.adapter.clone(),
-        }])
+        let players = identify(self.adapter.list()?);
+        Ok(players
+            .into_iter()
+            .map(|(id, info)| self.player(id, &info))
+            .collect())
     }
 
-    /// The only player is the now playing app.
     pub fn current(&self) -> Result<Option<Player>> {
-        Ok(self.players()?.pop())
+        let current = find_now_playing(self.adapter.list()?);
+        Ok(current.map(|(id, info)| self.player(id, &info)))
+    }
+
+    fn player(&self, id: String, info: &Info) -> Player {
+        Player {
+            id,
+            app: info.app(),
+            bundle: info.text("bundleIdentifier"),
+            pid: info.pid,
+            adapter: self.adapter.clone(),
+        }
     }
 
     /// The sessions are the processes of the now playing apps.
@@ -92,7 +101,12 @@ impl Client {
         // Read stderr all the time, so that a full pipe never blocks the
         // adapter.
         let errors = std::thread::spawn(move || tail(stderr));
-        let reader = std::thread::spawn(move || stream(BufReader::new(stdout), sink, errors));
+        let adapter = self.adapter.clone();
+        let reader = std::thread::spawn(move || {
+            stream(BufReader::new(stdout), sink, errors, |info| {
+                adapter.id(info)
+            })
+        });
         Ok(Watch {
             child,
             reader: Some(reader),
@@ -141,8 +155,14 @@ impl Drop for Watch {
     }
 }
 
-/// Reads the lines of the adapter `stream` function until it ends.
-fn stream(lines: impl BufRead, mut sink: Sink<i64>, errors: JoinHandle<String>) {
+/// Reads the lines of the adapter `stream` function until it ends. `id`
+/// gives the id of a new player.
+fn stream(
+    lines: impl BufRead,
+    mut sink: Sink<i64>,
+    errors: JoinHandle<String>,
+    mut id: impl FnMut(&Info) -> String,
+) {
     for line in lines.lines() {
         let line = match line {
             Ok(line) => line,
@@ -152,7 +172,7 @@ fn stream(lines: impl BufRead, mut sink: Sink<i64>, errors: JoinHandle<String>) 
                 ));
             }
         };
-        if !line.trim().is_empty() && on_line(&mut sink, &line, now_micros()).is_err() {
+        if !line.trim().is_empty() && on_line(&mut sink, &line, now_micros(), &mut id).is_err() {
             return;
         }
     }
@@ -164,7 +184,12 @@ fn stream(lines: impl BufRead, mut sink: Sink<i64>, errors: JoinHandle<String>) 
 
 /// Handles one line of the stream. A new process is a new player, even for
 /// the same app.
-fn on_line(sink: &mut Sink<i64>, line: &str, now: i64) -> Result<(), Closed> {
+fn on_line(
+    sink: &mut Sink<i64>,
+    line: &str,
+    now: i64,
+    id: &mut impl FnMut(&Info) -> String,
+) -> Result<(), Closed> {
     let info = match parse_stream(line) {
         Ok(info) => info,
         Err(err) => return sink.error(err),
@@ -177,7 +202,9 @@ fn on_line(sink: &mut Sink<i64>, line: &str, now: i64) -> Result<(), Closed> {
         sink.remove(&old)?;
     }
     if let Some(info) = info {
-        sink.add(info.pid, &info.app());
+        if !sink.contains(&info.pid) {
+            sink.add(info.pid, &id(&info));
+        }
         sink.update(&info.pid, Ok(info.status(now)))?;
     }
     sink.current(pid.as_ref())
@@ -193,7 +220,7 @@ fn parse_stream(line: &str) -> Result<Option<Info>> {
     let mut value: Value = serde_json::from_str(line).map_err(|_| invalid("invalid JSON"))?;
     match value.get_mut("payload").map(Value::take) {
         Some(Value::Object(map)) if map.is_empty() => Ok(None),
-        Some(payload) => Info::new(payload, line),
+        Some(payload) => Info::new(payload, line).map(Some),
         None => Err(invalid("no payload")),
     }
 }
@@ -213,25 +240,38 @@ fn tail(mut reader: impl Read) -> String {
 }
 
 pub(crate) struct Player {
+    id: String,
     app: String,
-    /// The process of the app. It tells this player from a later now playing
-    /// app, even from another instance of the same app.
+    /// With it, `get --bundle-id` reads the player when it is not the now
+    /// playing app.
+    bundle: Option<String>,
+    /// The process tells this player from the other processes of the same
+    /// app, and from a later process of it.
     pid: i64,
     adapter: Arc<Adapter>,
 }
 
 impl Player {
-    /// There is at most one player, so the id is the app.
     pub fn id(&self) -> &str {
-        &self.app
+        &self.id
     }
 
     pub fn app(&self) -> &str {
         &self.app
     }
 
+    /// Only the now playing app accepts commands, so the other players have
+    /// no capabilities.
     pub fn status(&self) -> Result<Status> {
-        Ok(self.read(false)?.status(now_micros()))
+        let (info, current) = match self.now_playing()? {
+            Some(info) => (info, true),
+            None => (self.read(false)?, false),
+        };
+        let mut status = info.status(now_micros());
+        if !current {
+            status.capabilities = Capabilities::default();
+        }
+        Ok(status)
     }
 
     pub fn artwork(&self) -> Result<Option<Artwork>> {
@@ -239,7 +279,7 @@ impl Player {
     }
 
     pub fn command(&self, command: Command) -> Result<()> {
-        let info = self.read(false)?;
+        let info = self.now_playing()?.ok_or(Error::Rejected(command.name()))?;
         let id = match command {
             Command::Play => PLAY,
             Command::Pause => PAUSE,
@@ -256,24 +296,42 @@ impl Player {
 
     pub fn set_position(&self, position: Duration) -> Result<()> {
         // The adapter sends a seek without a check, so check here.
-        if !self.read(false)?.status(now_micros()).capabilities.seek {
-            return Err(Error::Rejected("seek"));
-        }
+        self.now_playing()?
+            .filter(|info| info.can(SEEK))
+            .ok_or(Error::Rejected("seek"))?;
         let micros = position.as_micros().min(i64::MAX as u128).to_string();
         self.adapter.run(&["seek", &micros], "seek")?;
         Ok(())
     }
 
-    /// Reads the now playing app, which must still be this player: the
-    /// adapter can only act on the now playing app, and a command must not
-    /// go to another app.
+    /// Reads the player if it is the now playing app. The adapter sends
+    /// commands only to the now playing app, so a command must not go out
+    /// when another app is.
+    fn now_playing(&self) -> Result<Option<Info>> {
+        Ok(self
+            .adapter
+            .get(None, false)?
+            .pop()
+            .filter(|info| info.pid == self.pid))
+    }
+
+    /// `get --bundle-id` needs a bundle, so a process without one can only be
+    /// read while it is the now playing app.
     fn read(&self, artwork: bool) -> Result<Info> {
-        match self.adapter.get(artwork)? {
-            Some(info) if info.pid == self.pid => Ok(info),
-            _ => Err(Error::Platform(
-                format!("{} is no longer the now playing app", self.app).into(),
-            )),
-        }
+        self.adapter
+            .get(self.bundle.as_deref(), artwork)?
+            .into_iter()
+            .find(|info| info.pid == self.pid)
+            .ok_or_else(|| {
+                let message = match self.bundle {
+                    Some(_) => format!("{} no longer gives now playing information", self.app),
+                    None => format!(
+                        "{} has no bundle, so it can be read only while it is the now playing app",
+                        self.app
+                    ),
+                };
+                Error::Platform(message.into())
+            })
     }
 }
 
@@ -314,13 +372,29 @@ impl Adapter {
         Ok(())
     }
 
-    /// Reads the now playing app, or `None` when there is none.
-    fn get(&self, artwork: bool) -> Result<Option<Info>> {
+    /// Reads the now playing app, or with `bundle`, every app with that
+    /// bundle identifier or with a parent app that has it.
+    fn get(&self, bundle: Option<&str>, artwork: bool) -> Result<Vec<Info>> {
+        let bundle = bundle.map(|bundle| format!("--bundle-id={bundle}"));
         let mut args = vec!["get", "--micros", "--allow-missing-title"];
+        args.extend(bundle.as_deref());
         if !artwork {
             args.push("--no-artwork");
         }
         Info::parse(&self.run(&args, "get")?)
+    }
+
+    /// Reads every app that gives now playing information.
+    fn list(&self) -> Result<Vec<Info>> {
+        Info::parse(&self.run(&["list"], "list")?)
+    }
+
+    /// The id that `Client::players` gives to the process of `info`.
+    fn id(&self, info: &Info) -> String {
+        identify(self.list().unwrap_or_default())
+            .into_iter()
+            .find(|(_, other)| other.pid == info.pid)
+            .map_or_else(|| info.app(), |(id, _)| id)
     }
 
     /// The Perl command that runs an adapter function, which comes as more
@@ -393,6 +467,25 @@ fn write_once(path: &Path, data: &[u8]) -> Result<()> {
         .map_err(failed)
 }
 
+/// Gives each process of one `list` output its id: the app, and for a later
+/// process of the same app, a `#2`, `#3`, ... suffix. The adapter gives the
+/// apps in no fixed order, so they are sorted by process, which keeps the
+/// ids of the processes of one app stable.
+fn identify(mut infos: Vec<Info>) -> Vec<(String, Info)> {
+    infos.sort_by_key(|info| info.pid);
+    let apps: Vec<String> = infos.iter().map(Info::app).collect();
+    let ids = crate::unique_ids(apps.iter().map(String::as_str));
+    ids.into_iter().zip(infos).collect()
+}
+
+/// Finds the now playing app in one `list` output. Its id comes from the
+/// same output, so it is the id that `Client::players` gives it.
+fn find_now_playing(infos: Vec<Info>) -> Option<(String, Info)> {
+    identify(infos)
+        .into_iter()
+        .find(|(_, info)| info.now_playing())
+}
+
 fn now_micros() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -406,31 +499,39 @@ struct Info {
 }
 
 impl Info {
-    fn parse(json: &str) -> Result<Option<Self>> {
+    /// Reads what `get` or `list` prints: `null`, one dictionary, or a list
+    /// of them.
+    fn parse(json: &str) -> Result<Vec<Self>> {
         let value = serde_json::from_str(json).map_err(|_| {
             Error::Platform(
                 format!("mediaremote-adapter printed invalid JSON: {}", json.trim()).into(),
             )
         })?;
-        Self::new(value, json)
+        match value {
+            Value::Null => Ok(Vec::new()),
+            // An app without a process cannot be told from the others.
+            Value::Array(items) => Ok(items
+                .into_iter()
+                .filter_map(|item| Self::new(item, json).ok())
+                .collect()),
+            value => Ok(vec![Self::new(value, json)?]),
+        }
     }
 
     /// Reads a `get` dictionary. `json` is the text that it came from, for
     /// the errors.
-    fn new(value: Value, json: &str) -> Result<Option<Self>> {
+    fn new(value: Value, json: &str) -> Result<Self> {
         let invalid = |what: &str| {
             Error::Platform(format!("mediaremote-adapter printed {what}: {}", json.trim()).into())
         };
-        let map = match value {
-            Value::Null => return Ok(None),
-            Value::Object(map) => map,
-            _ => return Err(invalid("unexpected JSON")),
+        let Value::Object(map) = value else {
+            return Err(invalid("unexpected JSON"));
         };
         let pid = map
             .get("processIdentifier")
             .and_then(Value::as_i64)
             .ok_or_else(|| invalid("no process identifier"))?;
-        Ok(Some(Self { pid, map }))
+        Ok(Self { pid, map })
     }
 
     fn text(&self, key: &str) -> Option<String> {
@@ -549,6 +650,11 @@ impl Info {
         }
     }
 
+    /// Whether `list` marks this app as the now playing app.
+    fn now_playing(&self) -> bool {
+        self.map.get("nowPlaying").and_then(Value::as_bool) == Some(true)
+    }
+
     fn playing(&self) -> bool {
         self.map.get("playing").and_then(Value::as_bool) == Some(true)
     }
@@ -662,7 +768,7 @@ mod tests {
     const SECOND: i64 = 1_000_000;
 
     fn parse(json: &str) -> Info {
-        Info::parse(json).unwrap().unwrap()
+        Info::parse(json).unwrap().pop().unwrap()
     }
 
     #[test]
@@ -698,8 +804,64 @@ mod tests {
     }
 
     #[test]
+    fn a_list_skips_entries_without_a_process() {
+        let infos = Info::parse(
+            r#"[{"processIdentifier":9,"bundleIdentifier":"com.apple.WebKit.GPU",
+                "parentApplicationBundleIdentifier":"com.apple.Safari"},
+                {"bundleIdentifier":"com.example.nopid"},
+                {"processIdentifier":7,"bundleIdentifier":"com.example.player",
+                "parentApplicationBundleIdentifier":null}]"#,
+        )
+        .unwrap();
+        let apps: Vec<_> = infos.iter().map(|info| (info.pid, info.app())).collect();
+        assert_eq!(
+            apps,
+            [
+                (9, "com.apple.Safari".into()),
+                (7, "com.example.player".into())
+            ]
+        );
+        assert!(Info::parse("[]").unwrap().is_empty());
+    }
+
+    #[test]
+    fn current_is_the_now_playing_entry_with_its_list_id() {
+        let list = || {
+            Info::parse(
+                r#"[{"processIdentifier":9,"bundleIdentifier":"com.example.player",
+                    "parentApplicationBundleIdentifier":null,"nowPlaying":true},
+                    {"processIdentifier":4,"bundleIdentifier":"com.apple.Music",
+                    "parentApplicationBundleIdentifier":null,"nowPlaying":false},
+                    {"processIdentifier":7,"bundleIdentifier":"com.example.player",
+                    "parentApplicationBundleIdentifier":null,"nowPlaying":false}]"#,
+            )
+            .unwrap()
+        };
+        let ids: Vec<(String, i64)> = identify(list())
+            .into_iter()
+            .map(|(id, info)| (id, info.pid))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("com.apple.Music".into(), 4),
+                ("com.example.player".into(), 7),
+                ("com.example.player#2".into(), 9),
+            ]
+        );
+        let (id, info) = find_now_playing(list()).unwrap();
+        assert_eq!((id.as_str(), info.pid), ("com.example.player#2", 9));
+        let idle = Info::parse(
+            r#"[{"processIdentifier":7,"bundleIdentifier":"com.example.player",
+                "nowPlaying":false}]"#,
+        )
+        .unwrap();
+        assert!(find_now_playing(idle).is_none());
+    }
+
+    #[test]
     fn null_means_no_player() {
-        assert!(Info::parse("null\n").unwrap().is_none());
+        assert!(Info::parse("null\n").unwrap().is_empty());
         assert!(Info::parse("{}").is_err());
     }
 
@@ -886,7 +1048,7 @@ mod tests {
             r#"{"type":"data","diff":false,"payload":{}}"#.into(),
             "not json".into(),
         ] {
-            on_line(&mut sink, &line, now).unwrap();
+            on_line(&mut sink, &line, now, &mut |info: &Info| info.app()).unwrap();
         }
         assert_eq!(
             events(&rx),
@@ -904,10 +1066,39 @@ mod tests {
     }
 
     #[test]
+    fn stream_gives_a_new_process_the_id_from_the_list() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut sink = Sink::new(tx);
+        let mut calls = 0;
+        let mut id = |info: &Info| {
+            calls += 1;
+            format!("{}#2", info.app())
+        };
+        let line = r#"{"type":"data","diff":false,"payload":{"processIdentifier":8,
+            "bundleIdentifier":"com.example.player","title":"A","playing":true}}"#;
+        on_line(&mut sink, line, 0, &mut id).unwrap();
+        on_line(&mut sink, line, 0, &mut id).unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(
+            events(&rx),
+            [
+                r#"changed com.example.player#2 playing Some("A")"#,
+                r#"current Some("com.example.player#2")"#,
+            ]
+        );
+    }
+
+    #[test]
     fn stream_with_no_app_gives_no_current_player() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut sink = Sink::new(tx);
-        on_line(&mut sink, r#"{"type":"data","diff":false,"payload":{}}"#, 0).unwrap();
+        on_line(
+            &mut sink,
+            r#"{"type":"data","diff":false,"payload":{}}"#,
+            0,
+            &mut |info: &Info| info.app(),
+        )
+        .unwrap();
         assert!(parse_stream(r#"{"type":"data"}"#).is_err());
         assert_eq!(events(&rx), ["current None"]);
     }
